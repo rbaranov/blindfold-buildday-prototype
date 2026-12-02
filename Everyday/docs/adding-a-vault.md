@@ -4,6 +4,8 @@ Blindfold keeps secrets in a vault and never shows a value to the agent. Two vau
 
 If you work with Claude Code, ask it: "add support for <your password manager> to Blindfold". The skill in `.claude/skills/add-vault` walks it through this page.
 
+
+To try the plug-in path before writing anything: `BLINDFOLD_VAULT_MODULE=demo/vault-plugins/example-vault.mjs npm run demo` runs the whole demo on the example adapter in `demo/vault-plugins/`, and `npm run setup -- --vault-module path/to/adapter.mjs` creates a real vault on yours.
 ## What an adapter is
 
 One ES module that exports two functions. Each returns an object with four async methods.

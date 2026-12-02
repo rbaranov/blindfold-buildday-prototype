@@ -33,6 +33,10 @@ jobs:
         run: npm run demo
         env:
           BLINDFOLD_VAULT: kdbx
+      - name: npm run demo on a plug-in vault adapter
+        run: npm run demo
+        env:
+          BLINDFOLD_VAULT_MODULE: demo/vault-plugins/example-vault.mjs
       - name: npm run attack (a hostile same-user process must get no secret value)
         run: npm run attack
       - name: npm run check-vault (the adapter contract on the KeePass vault)

@@ -7,6 +7,8 @@ Team repository for Claude Code Build Day Astana, 2 December 2026. Each project 
 |---|---|---|
 | Everyday | [Blindfold](Everyday/) | [Everyday/README.md](Everyday/README.md) |
 
+**Blindfold** is a secrets manager for AI coding agents: an MCP server through which an agent signs up for a service, creates tokens and webhooks and connects them to the application, without stopping to wait for a human and without ever seeing a secret value. To check it: `cd Everyday`, `npm install`, `npm run demo`.
+
 ## Repository layout
 
 - `Everyday/`: the project, with its own README (what it does, how to install, run and check it, how Claude Code was used).

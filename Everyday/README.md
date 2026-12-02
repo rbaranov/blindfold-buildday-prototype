@@ -4,6 +4,14 @@ Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
 **Blindfold: secure passwords & secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
 
+Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `Everyday` folder:
+
+```
+npm install
+npm run demo      the whole scenario through a real MCP client; the last block starts with PASS
+npm run attack    a hostile process of the same user tries 17 ways to get a secret; 0 exposed
+```
+
 ## What it does and who it is for
 
 **Who.** A developer who builds software with Claude Code agents. This is my own everyday problem.
@@ -26,6 +34,21 @@ I do each of these by hand, outside the session, while the agents wait. The deve
 
 Both columns are printed by `npm run demo`, which runs the two ways through the same leak scanner.
 
+## How it differs from existing tools
+
+Tools that keep secrets away from coding agents already exist. I looked at them on the day of the event: the READMEs of three open-source tools were read, the rest is known only from search results and was not verified.
+
+| Tool | How it works | Does it create the secret at the provider? | Who chooses the command that receives the secret |
+|---|---|---|---|
+| [sealkeep](https://github.com/munhq/sealkeep) (README) | The agent runs a command with a named secret; the value goes into that command's environment and is replaced in the output; stored in the OS keyring | No: a person stores the value first | The agent |
+| [secretctl](https://github.com/forest6511/secretctl) (README) | `secret_run` injects secrets into a command's environment and sanitises the output by exact match | No | The agent |
+| [Phantom](https://github.com/ashlrai/phantom-secrets) (README) | `.env` holds placeholders; a local proxy swaps in the real keys on the way out | No: provider keys are entered in a trusted terminal | Nobody: a proxy |
+| HashiCorp Vault, dynamic secrets (not verified today) | A server mints short-lived credentials at the provider | Yes, as a server you deploy and configure | Not applicable |
+
+What Blindfold adds is the step where the session actually stops: signing up and creating the token and the webhook at the provider, then connecting them to the application, as one unattended chain behind MCP tools, with the human-only steps collected up front. The agent never chooses the command that receives a secret. The gateway idea is the same as Phantom's proxy, extended to inbound webhooks. And the claims can be checked with two commands.
+
+Where Blindfold is weaker: it is one day old, it has two local demo providers and no real one, and two vault adapters; the tools above are mature and work with real services today.
+
 ## What is implemented
 
 - **MCP server** with eight tools: `preflight`, `describe_service`, `register`, `provision`, `list_secrets`, `deliver`, `target_status`, `revoke`. No tool returns a secret value.
@@ -37,7 +60,7 @@ Both columns are printed by `npm run demo`, which runs the two ways through the 
 - **Two vaults**, chosen by configuration:
   - Blindfold's own encrypted file (default): AES-256-GCM, key derived from the master password with scrypt, Node's own crypto.
   - **KeePass (KDBX 4)**: the same secrets in a `.kdbx` file that KeePass clients open with the same master password (checked during the event in OneKeePass on macOS). The title of an entry is the reference, the user name is the service, the password is the value. `BLINDFOLD_VAULT=kdbx npm run demo` runs the whole scenario on it.
-  - **Your own password manager, as a plug-in**: a vault adapter is one module with four methods (`get`, `set`, `list`, `delete`). The configuration accepts a third-party adapter, `"vault": { "type": "module", "module": "/path/adapter.mjs", "sha256": "..." }`, pinned by SHA-256 because it runs inside the broker. `npm run check-vault -- path/to/adapter.mjs` holds any adapter to the same contract as the built-in ones (ten checks, among them: no readable value in the stored bytes, and a vault that fails to open is never overwritten) and prints the hash and the configuration to paste. Adapters talk to the password manager in-process, through a library or an HTTP API; adapters that drive a command-line client (`op`, `bw`, the macOS `security` command) are not accepted, because that client's unlocked session is usable by any process of the same user, the agent's shell included. The guide, with a route for 1Password, Bitwarden, HashiCorp Vault and others, is [docs/adding-a-vault.md](docs/adding-a-vault.md); a contributor's Claude Code follows the skill in `.claude/skills/add-vault`.
+  - **Your own password manager, as a plug-in**: a vault adapter is one module with four methods (`get`, `set`, `list`, `delete`). The configuration accepts a third-party adapter, `"vault": { "type": "module", "module": "/path/adapter.mjs", "sha256": "..." }`, pinned by SHA-256 because it runs inside the broker. `npm run setup -- --vault-module path/to/adapter.mjs` creates a vault on it, and `BLINDFOLD_VAULT_MODULE=demo/vault-plugins/example-vault.mjs npm run demo` runs the whole scenario on the example adapter. `npm run check-vault -- path/to/adapter.mjs` holds any adapter to the same contract as the built-in ones (ten checks, among them: no readable value in the stored bytes, and a vault that fails to open is never overwritten) and prints the hash and the configuration to paste. Adapters talk to the password manager in-process, through a library or an HTTP API; adapters that drive a command-line client (`op`, `bw`, the macOS `security` command) are not accepted, because that client's unlocked session is usable by any process of the same user, the agent's shell included. The guide, with a route for 1Password, Bitwarden, HashiCorp Vault and others, is [docs/adding-a-vault.md](docs/adding-a-vault.md); a contributor's Claude Code follows the skill in `.claude/skills/add-vault`.
 - **Revocation** by reference, and an **audit log** of every request and every proxied call, without values.
 - **Leak scan** with a negative control: every stored value is searched for (raw, base64, hex, URL-encoded) in everything a model could read, in the application's environment and in the whole Blindfold home on disk; a planted leak must be caught.
 - **A project skill and settings for Claude Code**: with them the agent reaches for Blindfold by itself instead of asking the human.
@@ -64,7 +87,7 @@ What is not protected is listed under [Limits](#limits).
 The product and the demonstration are separate.
 
 - `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`).
-- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
+- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
 - `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, recorded Claude Code session, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
 
@@ -83,7 +106,7 @@ Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://driv
 
 No native modules: `npm install --ignore-scripts` is enough, and `npm audit` reports 0 vulnerabilities.
 
-The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults, `npm run attack`, `npm run check-vault`) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
+The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults and on the plug-in adapter, `npm run attack`, `npm run check-vault`) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
 
 All code in this repository was written during the competitive part, 14:00 to 19:00 on 2 December 2026.
 
@@ -173,6 +196,6 @@ Three examples of where it helped and what had to be corrected:
 - **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not. The hash lives in the owner's configuration, which a process of the same OS user can edit: the pin catches a changed recipe, it does not stop someone who can also rewrite the configuration.
 - **The demo providers run on the same machine.** Their own databases and logs are in `<Blindfold home>-demo-providers`, outside the Blindfold home. AcmePay keeps webhook signing secrets there in clear text, as a provider must in order to sign; with a real provider that storage is on its servers.
 - **The owner's record of completed steps is not a security barrier.** `npm run owner-step` needs no password, so a process of the same user could mark a step itself. The real gate is the provider: AcmePay refuses the scope until the account is verified.
-- **Plug-in vaults were checked by contract, not in a full run.** A module vault is created and opened through the loader in the tests; `npm run setup` offers only the two built-in vaults, and no adapter for a remote password manager was written or tested against a real account. The routes in the guide come from general knowledge; check the vendor's documentation.
+- **No adapter for a remote password manager yet.** The plug-in path is proven end to end with the example adapter, which keeps its data in Blindfold's own file format. No adapter for 1Password, Bitwarden or HashiCorp Vault was written or tested against a real account; the routes in the guide come from general knowledge, so check the vendor's documentation. How a remote adapter enrols its own credential is an open design question.
 - **`direct` delivery mode** exists for targets that cannot be put behind the gateway; it gives the process the real values. The demo does not use it.
 - **The leak scan** matches whole values in four encodings. It does not detect partial or otherwise transformed values.
