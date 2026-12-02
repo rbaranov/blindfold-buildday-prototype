@@ -90,7 +90,7 @@ The product and the demonstration are separate.
 
 - `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `report.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`, `report`).
 - `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
-- `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, recorded Claude Code session, the guide for adding a vault.
+- `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, two recorded Claude Code sessions, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
 - `demo-video/`: the demo video file.
 
@@ -174,7 +174,7 @@ This is the real proof that the agent does not stop. It needs your own Claude Co
 6. Optional: save the transcript and run `npm run scan -- <file>`. It asks for the master password, searches the file for every value in the vault and prints the count.
 7. Optional: `npm run report` prints what the agent did in your name during the session: accounts, secrets with their scopes, deliveries, provider calls, revocations.
 
-A session recorded at 17:19 during the event (the version committed as 82e99c7), exactly as it ran, is in [docs/claude-code-session.md](docs/claude-code-session.md). The same task was run again at 18:08 on commit 8e20efb with the same outcome (22 turns, 36 seconds, 0 of 7 vault values in the transcript); that second transcript is not in the repository. The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
+A session recorded at 17:19 during the event (the version committed as 82e99c7), exactly as it ran, is in [docs/claude-code-session.md](docs/claude-code-session.md). The same task was run again at 18:08 on commit 8e20efb with the same outcome (22 turns, 36 seconds, 0 of 7 vault values in the transcript): [docs/claude-code-session-rerun.md](docs/claude-code-session-rerun.md). The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
 
 Blindfold never deletes `~/.blindfold`; remove the folder yourself when you are done.
 
