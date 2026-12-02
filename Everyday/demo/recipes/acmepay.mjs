@@ -1,8 +1,13 @@
-// Service recipe: everything Blindfold knows about one provider.
+// Service recipe for AcmePay, the demo's local payment provider.
+// A recipe is everything Blindfold knows about one provider.
 // A recipe says which secret kinds exist, the widest scopes the agent may ask
 // for, and how to register, mint and revoke. Adding a provider means adding a
 // file like this one; the broker does not change.
-import { BlindfoldError } from '../../errors.mjs';
+import crypto from 'node:crypto';
+import { BlindfoldError } from '../../src/errors.mjs';
+
+const SIGNATURE_HEADER = 'acmepay-signature';
+const TOLERANCE_SECONDS = 300;
 
 async function call(ctx, method, path, { token, body } = {}) {
   let res;
@@ -40,12 +45,30 @@ export default {
       description: 'API token for creating and reading payments.',
       maxScopes: ['payments:read', 'payments:write'],
       defaultName: 'api-token',
+      // How the gateway puts the real credential on an outbound request.
+      role: 'credential',
+      inject(headers, value) { headers.authorization = `Bearer ${value}`; },
     },
     webhook: {
       description: 'Webhook endpoint for a declared delivery target; the secret signs every event.',
       events: ['payment.succeeded'],
       defaultName: 'webhook-secret',
       needs: 'target',
+      // How the gateway checks the provider's signature and signs again for the application.
+      role: 'signature',
+      verify(headers, raw, secret) {
+        const parts = Object.fromEntries(String(headers[SIGNATURE_HEADER] || '').split(',').map((p) => p.split('=')));
+        const t = Number(parts.t);
+        if (!Number.isFinite(t) || !parts.v1 || Math.abs(Date.now() / 1000 - t) > TOLERANCE_SECONDS) return false;
+        const expected = crypto.createHmac('sha256', secret).update(`${t}.${raw}`).digest();
+        const given = Buffer.from(parts.v1, 'hex');
+        return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+      },
+      sign(raw, secret) {
+        const t = Math.floor(Date.now() / 1000);
+        const v1 = crypto.createHmac('sha256', secret).update(`${t}.${raw}`).digest('hex');
+        return { [SIGNATURE_HEADER]: `t=${t},v1=${v1}` };
+      },
     },
   },
 
@@ -85,13 +108,6 @@ export default {
       value: done.json.account_key, providerId: done.json.account_id, account: done.json.email,
       via: 'AcmeID (OpenID Connect)', termsAccepted: done.json.terms_version,
     };
-  },
-
-  /** Bootstrap used by `setup` when registration through the identity provider is not available. */
-  async createAccountDirect(ctx, owner) {
-    const r = await call(ctx, 'POST', '/v1/accounts', { body: { email: owner.email, name: owner.name } });
-    if (r.status !== 201) throw fail('create an account', r);
-    return { value: r.json.account_key, providerId: r.json.account_id };
   },
 
   async provision(kind, params, ctx) {

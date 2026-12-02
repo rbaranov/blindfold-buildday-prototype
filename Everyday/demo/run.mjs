@@ -12,7 +12,7 @@ import { scan } from '../src/leakscan.mjs';
 import { paths } from '../src/home.mjs';
 import {
   checkNode, connectIdentity, createHome, projectDir, randomPassword, readTree, revealAll, sleep,
-  startNode, startServices, stopChild, waitHealthy,
+  startBrokerProcess, startNode, startServices, stopChild, waitHealthy,
 } from './lib.mjs';
 
 checkNode();
@@ -24,6 +24,7 @@ class DemoFailure extends Error {}
 const check = (ok, what) => { if (!ok) throw new DemoFailure(what); };
 const compact = (value) => JSON.stringify(value).replace(/"([a-z_]+)":/g, '$1:');
 
+const vaultType = process.env.BLINDFOLD_VAULT || 'file';
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-demo-'));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-workspace-'));
 const cleanup = [];
@@ -49,20 +50,25 @@ try {
   say(`Blindfold demo. Node ${process.version}. No accounts, no Docker, no network beyond 127.0.0.1.`);
   say('Problem: coding agents build software on their own, then stop and wait for a human');
   say('to sign up for a service, create a token, create a webhook, put secrets on the server.');
+  say(`Vault: ${vaultType === 'kdbx' ? 'KeePass (KDBX) file' : "Blindfold's own encrypted file"}.`);
 
   // ---------------------------------------------------------------- 1
   step(1, 'One-time owner setup and local services');
-  const config = await createHome({ home, masterPassword: randomPassword() });
+  const masterPassword = randomPassword();
+  const config = await createHome({ home, masterPassword, vaultType });
   const services = await startServices(home);
   cleanup.push(services.stop);
-  await connectIdentity(home);
+  await connectIdentity(home, masterPassword);
+  const brokerProcess = await startBrokerProcess(home, masterPassword);
+  cleanup.push(brokerProcess.stop);
   const shopUrl = `http://127.0.0.1:${config.ports.shop}`;
   const acmepayUrl = config.services.acmepay.baseUrl;
   say(`      vault created under a generated master password in ${home}`);
+  say('      broker started: the vault key lives in its memory only, no key file exists');
   say(`      AcmePay (local payment provider) is up at ${acmepayUrl}, AcmeID (local identity provider) at ${config.identity.issuer}`);
   say('      owner identity connected; policy: the agent may register with "acmepay" only');
 
-  const bareShop = startNode(path.join(projectDir, 'examples', 'shop', 'server.mjs'),
+  const bareShop = startNode(path.join(projectDir, 'demo', 'services', 'shop', 'server.mjs'),
     { PORT: String(config.ports.shop), ACMEPAY_URL: acmepayUrl, ACMEPAY_TOKEN: '', ACMEPAY_WEBHOOK_SECRET: '' },
     path.join(paths(home).logs, 'shop-before.log'));
   cleanup.push(() => stopChild(bareShop));
@@ -73,7 +79,7 @@ try {
   await stopChild(bareShop);
 
   // ---------------------------------------------------------------- 2
-  step(2, "Today's way (simulated): the agent stops and a human serves it");
+  step(2, "Today's way (simulated): the agent stops and waits, the human does each step by hand");
   const today = [
     'agent: I need an AcmePay account. Please sign up and tell me when it is done.',
     'agent: Please create an API key in the AcmePay dashboard and paste it here.',
@@ -82,12 +88,13 @@ try {
   ];
   for (const line of today) say(`      ${line}`);
   // The human signs up by hand (a separate account) and creates the key in the "dashboard".
+  // The tempting shortcut is then to paste the value to the agent or into .env.
   const manual = await post(`${acmepayUrl}/v1/accounts`, { email: 'human@example.test', name: 'Human' });
   check(manual.status === 201, 'could not create the account for the simulated manual path');
   const accountKey = manual.json.account_key;
   const pasted = await post(`${acmepayUrl}/v1/api-keys`, { scopes: ['payments:write'] }, { authorization: `Bearer ${accountKey}` });
   check(pasted.status === 201, 'could not create the token for the simulated manual path');
-  const todayTranscript = [...today, `human: here is the key: ${pasted.json.token}`].join('\n');
+  const todayTranscript = [...today, `human (taking the shortcut): here is the key: ${pasted.json.token}`].join('\n');
   fs.writeFileSync(path.join(workspace, '.env'), `ACMEPAY_TOKEN=${pasted.json.token}\n`);
   const todayFindings = scan(
     { 'chat transcript': todayTranscript, 'workspace files': readTree(workspace).text },
@@ -96,7 +103,7 @@ try {
   const todayPlaces = new Set(todayFindings.map((f) => f.surface));
   check(todayPlaces.size === 2, 'the leak scan must find the pasted token in the transcript and in .env');
   say(`      stops waiting for a human: ${today.length}`);
-  say(`      leak scan: the token is readable by the model in ${todayPlaces.size} places (${[...todayPlaces].join(', ')})`);
+  say(`      and if the human takes the shortcut and pastes the token: the model can read it in ${todayPlaces.size} places (${[...todayPlaces].join(', ')})`);
   await fetch(`${acmepayUrl}/v1/api-keys/${pasted.json.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${accountKey}` } });
   fs.rmSync(workspace, { recursive: true, force: true });
 
@@ -142,7 +149,7 @@ try {
   const hook = await call('provision', { service: 'acmepay', kind: 'webhook', target: 'shop' });
   check(token.ref === 'vault://acmepay/api-token' && hook.ref === 'vault://acmepay/webhook-secret', 'unexpected references');
   const delivered = await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: token.ref, ACMEPAY_WEBHOOK_SECRET: hook.ref } });
-  check(delivered.health === 'ok', 'the shop is not healthy after delivery');
+  check(delivered.health === 'ok' && delivered.mode === 'proxy', 'the shop is not healthy after delivery');
 
   // ---------------------------------------------------------------- 4
   step(4, 'End to end: the delivered values are real');
@@ -155,17 +162,22 @@ try {
     { type: 'payment.succeeded', data: { reference: order.json.order_id } },
     { 'acmepay-signature': `t=${Math.floor(Date.now() / 1000)},v1=${'00'.repeat(32)}` });
   check(forged.status === 400, `a forged webhook must be rejected, got ${forged.status}`);
-  say(`      forged webhook signature -> ${forged.status} ${forged.json.error}`);
+  say(`      forged webhook sent to the shop -> ${forged.status} ${forged.json.error}`);
+  const forgedAtGateway = await post(`http://127.0.0.1:${config.ports.gateway}/in/shop/acmepay`,
+    { type: 'payment.succeeded', data: { reference: order.json.order_id } },
+    { 'acmepay-signature': `t=${Math.floor(Date.now() / 1000)},v1=${'00'.repeat(32)}` });
+  check(forgedAtGateway.status === 400, `the gateway must reject a forged webhook, got ${forgedAtGateway.status}`);
+  say(`      forged webhook sent to the Blindfold gateway -> ${forgedAtGateway.status} ${forgedAtGateway.json.error}`);
 
   // ---------------------------------------------------------------- 5
   step(5, 'Limits the agent cannot cross, and revocation');
-  const secrets = await revealAll(home); // owner side, before revocation clears the value
+  const secrets = await revealAll(home, masterPassword); // owner side, before revocation clears the value
   await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payouts:write'], name: 'wide-token' }, { expectError: true });
   await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: 'vault://acmepay/account' } }, { expectError: true });
   await call('revoke', { ref: token.ref });
   const after = await post(`${shopUrl}/checkout`, { item: 'coffee beans', amount: 1999 });
-  check(after.status === 502 && after.json.provider_status === 401, 'a revoked token must be refused by the provider');
-  say(`      checkout with the revoked token -> provider answers ${after.json.provider_status}`);
+  check(after.status === 502 && after.json.provider_status === 401, 'a revoked token must be refused');
+  say(`      checkout after revocation -> ${after.json.provider_status}`);
   const statusText = await call('target_status', { target: 'shop' });
   check(statusText.status === 'running', 'target_status must report a running shop');
 
@@ -180,6 +192,8 @@ try {
     'provider logs': fs.readFileSync(path.join(p.logs, 'acmepay.log'), 'utf8') + fs.readFileSync(path.join(p.logs, 'acmeid.log'), 'utf8'),
     'demo output': printed.join('\n'),
     'workspace files': tree.text,
+    'application environment': fs.readFileSync(path.join(p.run, 'shop.env.json'), 'utf8'),
+    'Blindfold home on disk': readTree(home, { skip: ['data'] }).text,
   };
   check(secrets.length === 4, `expected 4 secret values in the vault, found ${secrets.length}`);
   const findings = scan(surfaces, secrets);
@@ -194,7 +208,8 @@ try {
   check(findings.length === 0, 'a secret value is readable by the model');
 
   say('');
-  say(`PASS. Stops waiting for a human: ${stops} (today: ${today.length}). Secret values a model can read: 0 (today: ${todayPlaces.size} places).`);
+  say(`PASS. Stops waiting for a human: ${stops} (today: ${today.length}). Places where a model can read a secret value: 0.`);
+  say('      The application holds local stand-ins only. No key file exists: the whole Blindfold home was scanned too.');
   say('      One-time owner setup: a vault under a master password, an identity, a list of allowed services.');
   say('      See README.md for what is not protected.');
 } catch (err) {

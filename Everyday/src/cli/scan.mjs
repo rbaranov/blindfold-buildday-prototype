@@ -4,12 +4,14 @@
 //
 //   npm run scan -- path/to/transcript.jsonl [more files]
 //
+// It needs the master password (hidden prompt, or the first line of stdin).
 // Prints counts only, never a value. Exit code 1 if anything is found.
 import fs from 'node:fs';
-import { BlindfoldError } from '../src/errors.mjs';
-import { homeDir } from '../src/home.mjs';
-import { scan } from '../src/leakscan.mjs';
-import { checkNode, revealAll } from './lib.mjs';
+import { BlindfoldError } from '../errors.mjs';
+import { homeDir } from '../home.mjs';
+import { scan } from '../leakscan.mjs';
+import { checkNode, revealAll } from '../owner.mjs';
+import { readMasterPassword } from '../password.mjs';
 
 checkNode();
 const files = process.argv.slice(2);
@@ -19,7 +21,7 @@ if (files.length === 0) {
 }
 
 try {
-  const secrets = await revealAll(homeDir());
+  const secrets = await revealAll(homeDir(), await readMasterPassword('Master password (hidden): '));
   if (secrets.length === 0) {
     console.error('The vault holds no secret values, so there is nothing to search for.');
     process.exit(2);

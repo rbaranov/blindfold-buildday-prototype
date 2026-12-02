@@ -6,7 +6,7 @@ Track: Everyday. Written before the first line of product code, updated when the
 
 **Who.** A developer who builds software with Claude Code agents: the author of this project.
 
-**Today.** The agents write code, review it, test it and release it on their own. Then the work stops and waits for the human: "sign up for this service", "create an API key and paste it here", "create the webhook", "put the token into the server environment". The human becomes a clipboard for the agents, and every pasted secret stays in the chat transcript and in a `.env` file inside the agent's workspace.
+**Today.** The agents write code, review it, test it and release it on their own. Then the work stops and waits for the human: "sign up for this service", "create an API key", "create the webhook", "put the token into the server environment". The human does each step by hand while the agents wait. The tempting shortcut, pasting a value into the chat or a `.env` file in the workspace, puts it where the model can read it.
 
 **With Blindfold.** The agent asks an MCP server for what it needs. Blindfold registers with the service, mints the token and the webhook secret, stores them in an encrypted vault and delivers them to the application. The agent gets references like `vault://acmepay/api-token`, never a value, and it does not stop. The human is needed once: create the vault under a master password, connect an identity, list the services the agent may register with.
 
@@ -18,64 +18,72 @@ Task given to the agent: "Connect AcmePay payments to the shop and prove a test 
 2. `register acmepay` → Blindfold signs up through the identity provider (OpenID Connect) under the owner's policy; the account key goes straight to the vault → `vault://acmepay/account`.
 3. `provision acmepay api_token [payments:write]` → Blindfold calls the provider API with the account key → `vault://acmepay/api-token`.
 4. `provision acmepay webhook` for the shop → signing secret goes to the vault → `vault://acmepay/webhook-secret`.
-5. `deliver shop {ACMEPAY_TOKEN: ref, ACMEPAY_WEBHOOK_SECRET: ref}` → Blindfold starts the shop with the real values in its environment and returns a status.
+5. `deliver shop {ACMEPAY_TOKEN: ref, ACMEPAY_WEBHOOK_SECRET: ref}` → Blindfold starts the shop with local stand-ins and the gateway URL, and returns a status. The real values stay in the broker.
 6. The agent calls the shop: checkout → the shop pays through AcmePay → AcmePay sends a signed webhook → the order becomes `paid`.
 7. `revoke vault://acmepay/api-token` → the next payment is refused with 401.
 8. Leak scan: every secret value is searched for in everything a model could read. Expected: none. A planted leak must be caught.
 
 Two ways to run it:
 
-- **Basic, no model:** `npm run demo`. A script drives the real MCP server over stdio as a client and prints every request and response a model would see. It first replays today's way (simulated human paste) through the same leak scanner for comparison.
+- **Basic, no model:** `npm run demo` (`BLINDFOLD_VAULT=kdbx npm run demo` for the KeePass vault). A script drives the real MCP server over stdio as a client and prints every request and response a model would see. It first replays today's way (the human does each step by hand; the shortcut of pasting a token is put through the same leak scanner) for comparison.
 - **Extended, with Claude Code:** `npm run setup`, `npm run services`, then one sentence in Claude Code. A recorded real session is kept in `docs/claude-code-session.md`; `npm run scan -- <transcript>` searches a saved transcript for every vault value.
 
 ## How it is built
 
 ```
- what the model reads            |  where secret values live (never returned)
-                                 |
- Claude Code -- MCP (stdio) ---> Broker --> service recipe --> provider API (AcmePay, AcmeID)
-   sees only names,              |  |-----> vault (encrypted file, key in the Blindfold home)
-   vault:// references,          |  |-----> delivery target --> application process
-   statuses, redacted logs       |  '-----> audit log (no values)
+ what the model reads         |  the broker process: the only place with the key and the values
+                              |
+ Claude Code -- MCP (stdio) --+--> control API --> broker --> service recipe --> provider API
+   sees only names,           |                      |-----> vault (encrypted file or KDBX)
+   vault:// references,       |                      |-----> audit log (no values)
+   statuses, redacted logs    |                      '-----> process target: starts the application
+                              |                                     |  with local stand-ins
+ application (shop) ----------+--> gateway /out/<service>  swaps the stand-in for the real token --> provider
+   holds stand-ins only  <----+--- gateway /in/<target>/<service>  verifies the real signature, re-signs  <-- provider
 ```
 
-- **MCP server** (`src/mcp/`): seven tools: `describe_service`, `register`, `provision`, `list_secrets`, `deliver`, `target_status`, `revoke`. Stdout carries protocol only.
-- **Broker** (`src/broker/`): the only place where a value exists in memory. It takes the value from a recipe, hands it to the vault and to a delivery target, and returns a reference.
+- **Broker daemon** (`src/daemon.mjs`): started by the owner, who types the master password. The vault key exists only in this process's memory; no key is written to disk.
+- **MCP server** (`src/mcp/`): a thin stdio client of the broker's control API. Seven tools: `describe_service`, `register`, `provision`, `list_secrets`, `deliver`, `target_status`, `revoke`. Stdout carries protocol only. The control API offers the same seven tools and nothing that returns a value.
+- **Gateway** (`src/broker/gateway.mjs`): the application uses secrets without holding them. Outbound requests carry a stand-in that the gateway replaces with the real credential; provider webhooks are verified with the real signing secret and signed again with a stand-in before they are forwarded.
 - **Three extension points**, each a small interface, chosen by configuration:
-  - *service recipe*: how to register, which secret kinds exist, the maximum scopes, how to revoke. Today: AcmePay.
-  - *vault*: `get`, `set`, `list`, `delete`. Today: an encrypted file (AES-256-GCM, key derived with scrypt from the master password); an in-memory vault is used by the tests to prove the interface.
-  - *delivery target*: who receives values. Today: start a declared process with values in its environment.
-- **Owner configuration** lives in the Blindfold home (`~/.blindfold`, or `BLINDFOLD_HOME`), outside the agent's workspace: provider URLs, declared targets (command, port, accepted variable names), the list of services the agent may register with.
-- **Local services** (`examples/`): AcmePay (payment provider: accounts, scoped API keys, HMAC-signed webhooks, revocation), AcmeID (identity provider, OpenID Connect authorization code flow), a shop application. They speak the real protocols; they are local so that reviewers need no accounts.
+  - *service recipe*: how to register, which secret kinds exist, the maximum scopes, how to inject a credential and verify a signature, how to revoke. Recipes are modules listed in the owner's configuration and pinned by SHA-256. Today: AcmePay (`demo/recipes/`).
+  - *vault*: `get`, `set`, `list`, `delete`. Today: Blindfold's own encrypted file (AES-256-GCM, scrypt) and KeePass KDBX 4; an in-memory vault is used by the tests.
+  - *delivery target*: who may use values. Today: a declared process, in `proxy` mode (stand-ins, default) or `direct` mode (real values).
+- **Owner configuration** lives in the Blindfold home (`~/.blindfold`, or `BLINDFOLD_HOME`), outside the agent's workspace: recipes, provider URLs, declared targets, the identity, the list of services the agent may register with.
+- **Local demonstration** (`demo/`): AcmeID (identity provider, OpenID Connect authorization code flow with PKCE), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, HMAC-signed webhooks, revocation), a shop application. They speak the real protocols; they are local so that reviewers need no accounts.
 - **The model** only decides which tools to call. Everything that touches a value is plain code.
 
-Deliberately left out: real providers and browser-driven sign-up, other password managers, a generic "run any command with a secret" tool, KYC and payment cards, remote servers and CI as delivery targets.
+Deliberately left out: real providers and browser-driven sign-up, a generic "run any command with a secret" tool, password managers driven through their command-line clients (their unlocked session is usable by any process of the same user), KYC and payment cards, remote servers and CI as delivery targets.
 
 ## Decisions
 
 | Decision | Why | Alternative rejected |
 |---|---|---|
 | JavaScript (ESM), no build step, Node 20+ | Reviewers need only Node; nothing to compile | Rust or TypeScript: a toolchain and a build before the first run |
-| One dependency: `@modelcontextprotocol/sdk` | Runs after `npm install --ignore-scripts`, no native modules | Hand-written MCP protocol: risk of incompatibility with Claude Code |
+| Pure-JavaScript dependencies only | Runs after `npm install --ignore-scripts`, no native modules | Native crypto or keychain bindings: platform-specific |
 | References, not values, in every tool result | The value never enters the model context | Output filtering alone: misses encoded or partial values |
-| Delivery only to targets the owner declared | The agent cannot choose a command that prints the secret | A `run <command>` tool: relies on output sanitising |
+| The key only in the memory of a broker process | Nothing on disk opens the vault; `cat` of any file gives nothing | A session key file: one command away from the agent's shell |
+| The application gets stand-ins behind a gateway | Its environment, `ps`, logs and any code added to it hold nothing usable elsewhere | Real values in the environment: readable by the same user and by the application's own code |
+| Delivery only to targets the owner declared | The agent cannot choose a command that receives a secret | A `run <command>` tool: relies on output sanitising |
 | Registration only with services on the owner's list | An injected instruction cannot make the agent sign up anywhere | Register anywhere: no answer to "who authorised this account?" |
 | Sign-up through an identity provider (OIDC) | No password to invent, no e-mail confirmation, a standard protocol | E-mail and password forms: need an inbox and hit captchas |
-| Own encrypted file as the vault | Works the same on Windows, macOS and Linux | OS keychains: platform-specific |
 | Scopes are capped by the recipe | The agent cannot mint a wider token than the owner allowed | Trusting the agent's request |
+| Recipes pinned by hash | A recipe runs inside the broker and sees values | Loading whatever file is at the path |
+| Vault adapters in-process: own file and KDBX | Work the same on Windows, macOS and Linux, need no account | OS keychains (platform-specific); password-manager CLIs (session shared with every same-user process) |
 
 ## Step-by-step check
 
 Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 
-1. `npm run demo` → exit code 0; the output shows the shop refusing checkout before delivery (503), references in every tool result, an order that becomes `paid`, a forged webhook rejected (400), a payment refused after `revoke` (401), `Leak scan: ... 0 found`, `planted leak -> caught`, and a final `PASS` line.
-2. `npm test` → all tests pass.
-3. Remove the Blindfold home and call a tool → a message that says to run `npm run setup`, not a stack trace.
-4. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
+1. `npm run demo` → exit code 0; the output shows "no key file exists", the shop refusing checkout before delivery (503), references in every tool result, `mode:"proxy"`, an order that becomes `paid`, a forged webhook rejected (400) by the shop and by the gateway, a payment refused after `revoke` (401), `Leak scan: 4 values x 8 surfaces ... 0 found`, `planted base64 leak -> caught`, and a final `PASS` line.
+2. `BLINDFOLD_VAULT=kdbx npm run demo` → the same, with "Vault: KeePass (KDBX) file".
+3. `npm test` → 26 tests pass.
+4. Call a tool without a running broker → `broker_not_running` with a hint, not a stack trace; without setup → `not_set_up`.
+5. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
 
-What cannot be checked this way: real providers. Sign-up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas. The mechanism is demonstrated on local services.
+What cannot be checked this way: real providers. Sign-up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas. The mechanism is demonstrated on local services. Opening the KDBX file in a KeePass client was not checked during the event.
 
 ## What is and is not protected
 
-- Protected: tool results, error messages, the audit log, application logs returned to the agent, files in the workspace.
-- Not protected: an agent with an unrestricted shell under the same OS user can read the session key; an agent that rewrites the receiving application can make it reveal its own environment. Blindfold guards against accidental exposure and one-step attacks ("print the key"), not against a hostile agent with write access to the receiver.
+- Protected: tool results, error messages, the audit log, application logs returned to the agent, files in the workspace, the application's environment (stand-ins only), every file in the Blindfold home (no key on disk).
+- Not protected: a same-user process that attaches a debugger to the broker and reads its memory; the provider calls an application can make through the gateway while it runs (its granted capability, audited, ended by `revoke`); Blindfold's own source when it sits inside the agent's workspace. Full isolation needs the broker under another OS user or on another machine; the design allows it, because the MCP server reaches the broker over a TCP port.

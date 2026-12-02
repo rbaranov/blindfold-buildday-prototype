@@ -1,5 +1,7 @@
-// The Blindfold home: owner configuration, the vault and the session key.
+// The Blindfold home: owner configuration and the encrypted vault file.
 // It lives outside the agent's workspace (default ~/.blindfold).
+// There is no key in it: the vault key exists only in the memory of the
+// running broker process.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +16,8 @@ export function paths(home = homeDir()) {
     home,
     config: path.join(home, 'config.json'),
     vault: path.join(home, 'vault.json'),
-    sessionKey: path.join(home, 'session.key'),
+    broker: path.join(home, 'broker.json'),
+    run: path.join(home, 'run'),
     audit: path.join(home, 'audit.jsonl'),
     logs: path.join(home, 'logs'),
     data: path.join(home, 'data'),
@@ -35,18 +38,10 @@ export function loadConfig(home = homeDir()) {
   }
 }
 
-export function loadSessionKey(home = homeDir()) {
-  const p = paths(home);
-  if (!fs.existsSync(p.sessionKey)) {
-    throw new BlindfoldError('vault_locked', 'The vault is locked: there is no session key.',
-      'The owner unlocks it with `npm run setup` (or `npm run setup -- --unlock`).');
-  }
-  const key = Buffer.from(fs.readFileSync(p.sessionKey, 'utf8').trim(), 'hex');
-  if (key.length !== 32) {
-    throw new BlindfoldError('vault_locked', 'The session key file is damaged.',
-      'Unlock the vault again with `npm run setup -- --unlock`.');
-  }
-  return key;
+/** Where the vault file is and which adapter opens it. */
+export function vaultSpec(home, config) {
+  const spec = config.vault || { type: 'file', file: 'vault.json' };
+  return { type: spec.type, file: path.resolve(home, spec.file) };
 }
 
 export function writeFileAtomic(file, content, mode = 0o600) {

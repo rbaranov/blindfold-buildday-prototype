@@ -35,20 +35,31 @@ export async function stop(name) {
   children.delete(name);
 }
 
-export async function start(name, def, secretEnv, logsDir) {
+/** The parent's environment without anything that belongs to Blindfold itself. */
+function cleanEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BLINDFOLD_')));
+}
+
+export async function start(name, def, secretEnv, logsDir, runDir = null) {
   await stop(name);
   if (await healthy(def)) {
     throw new BlindfoldError('port_in_use', `Something already answers on port ${def.port}, where target "${name}" must start.`,
       'Stop that process, or change the port of the target in the Blindfold configuration.');
   }
   fs.mkdirSync(logsDir, { recursive: true });
+  if (runDir) {
+    // Proxy mode only: a record of exactly what the application was given, so the
+    // owner (and the leak scan) can verify that it holds stand-ins, not real values.
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, `${name}.env.json`), JSON.stringify(secretEnv, null, 2), { mode: 0o600 });
+  }
   const fd = fs.openSync(logFile(logsDir, name), 'a');
   const command = def.command === 'node' ? process.execPath : def.command;
   let child;
   try {
     child = spawn(command, def.args || [], {
       cwd: def.cwd,
-      env: { ...process.env, ...(def.env || {}), PORT: String(def.port), ...secretEnv },
+      env: { ...cleanEnv(), ...(def.env || {}), PORT: String(def.port), ...secretEnv },
       stdio: ['ignore', fd, fd],
       windowsHide: true,
     });

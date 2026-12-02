@@ -86,8 +86,7 @@ export class FileVault {
     try {
       return { doc, entries: decrypt(this.#key, doc) };
     } catch {
-      throw new BlindfoldError('vault_locked', 'The session key does not open the vault. It was left untouched.',
-        'Unlock the vault again with `npm run setup -- --unlock`.');
+      throw new BlindfoldError('vault_locked', 'This key does not open the vault. It was left untouched.');
     }
   }
 
@@ -117,4 +116,14 @@ export class FileVault {
     if (existed) this.#write(doc, entries);
     return existed;
   }
+}
+
+// The adapter interface every vault type implements: create and open take
+// the master password and return an object with get, set, list and delete.
+export async function create(file, masterPassword) {
+  return new FileVault(file, FileVault.create(file, masterPassword));
+}
+
+export async function open(file, masterPassword) {
+  return new FileVault(file, FileVault.unlock(file, masterPassword));
 }

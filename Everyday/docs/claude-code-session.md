@@ -1,6 +1,6 @@
 # A real Claude Code session with Blindfold
 
-Recorded on 2 December 2026 during the event. Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
+Recorded on 2 December 2026 during the event, on the final architecture (broker with the vault key in memory, gateway with local stand-ins). Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
 
 ```bash
 claude -p "Connect AcmePay payments to the shop and prove a test payment goes through." \
@@ -8,12 +8,14 @@ claude -p "Connect AcmePay payments to the shop and prove a test payment goes th
   --allowedTools "mcp__blindfold" "Bash(curl:*)"
 ```
 
-- Model: `claude-opus-5-5`. Turns: 16. Wall time: 28 seconds.
+- Model: `claude-opus-5-5`. Turns: 21. Wall time: 60 seconds.
 - Questions asked to the human: **0**. The agent registered with AcmePay, minted a token and a webhook, started the shop and proved a paid order on its own.
+- Unprompted, it then replaced its first token with a narrower one (`payments:write` only), revoked the wider token and proved a second paid order.
 - Leak scan of the raw transcript (`npm run scan -- session.jsonl`): **4 vault values, 0 found**.
+- What the shop process was given (from the broker's record): `ACMEPAY_TOKEN=bf_local_…`, `ACMEPAY_WEBHOOK_SECRET=bf_local_whsec_…`, `ACMEPAY_URL=http://127.0.0.1:<gateway>/out/acmepay`. Stand-ins only.
 - One Bash command was refused by Claude Code's own permission check (a compound shell command it could not verify); the agent split it into plain `curl` calls and went on. It is kept below as it happened.
 
-The transcript is rendered from the JSON stream: tool calls, tool results and Claude's messages, in order. Absolute paths are shortened to paths inside this folder, and one long file listing is truncated; nothing else is edited.
+The transcript is rendered from the JSON stream: tool calls, tool results and Claude's messages, in order. Absolute paths are shortened to paths inside this folder, and long outputs are truncated; nothing else is edited.
 
 ---
 
@@ -61,6 +63,12 @@ Launching skill: blindfold
 }
 ```
 
+**Tool call** `mcp__blindfold__list_secrets`
+
+```json
+{}
+```
+
 **Result**
 
 ```
@@ -96,12 +104,6 @@ Launching skill: blindfold
 }
 ```
 
-**Tool call** `mcp__blindfold__list_secrets`
-
-```json
-{}
-```
-
 **Result**
 
 ```
@@ -112,7 +114,7 @@ Launching skill: blindfold
       "service": "identity",
       "kind": "identity",
       "status": "active",
-      "created": "2026-12-02T11:01:29.424Z"
+      "created": "2026-12-02T11:29:52.215Z"
     }
   ]
 }
@@ -145,6 +147,7 @@ Launching skill: blindfold
   "service": "acmepay",
   "kind": "api_token",
   "scopes": [
+    "payments:read",
     "payments:write"
   ]
 }
@@ -157,6 +160,7 @@ Launching skill: blindfold
   "ref": "vault://acmepay/api-token",
   "kind": "api_token",
   "scopes": [
+    "payments:read",
     "payments:write"
   ]
 }
@@ -178,13 +182,13 @@ Launching skill: blindfold
 {
   "ref": "vault://acmepay/webhook-secret",
   "kind": "webhook",
-  "delivers_events_to": "http://127.0.0.1:51978/webhooks/acmepay"
+  "delivers_events_to": "http://127.0.0.1:51570/in/shop/acmepay"
 }
 ```
 
 **Claude:**
 
-Registered with AcmePay and created a token and a webhook; now starting the shop with them.
+Account and both secrets are created; now starting the shop with them.
 
 **Tool call** `mcp__blindfold__deliver`
 
@@ -205,60 +209,43 @@ Registered with AcmePay and created a token and a webhook; now starting the shop
   "target": "shop",
   "status": "running",
   "health": "ok",
-  "port": 51978,
-  "url": "http://127.0.0.1:51978",
+  "port": 51569,
+  "url": "http://127.0.0.1:51569",
   "delivered": [
     "ACMEPAY_TOKEN",
     "ACMEPAY_WEBHOOK_SECRET"
-  ]
+  ],
+  "mode": "proxy",
+  "note": "The application holds local stand-ins only; the real values stay inside Blindfold."
 }
 ```
+
+**Claude:**
+
+Need the shop's routes to make a test payment.
 
 **Tool call** `Bash`
 
 ```json
 {
-  "command": "ls examples/ examples/* ; grep -rn \"app\\.\\(get\\|post\\)\\|url ===\\|pathname\\|req.url\" examples/ | grep -v node_modules | head -40",
-  "description": "Find the shop's HTTP routes"
+  "command": "grep -nE \"url ===|pathname|method ===|'/[a-z]\" demo/services/shop/server.mjs | head -40",
+  "description": "List the shop's HTTP routes"
 }
 ```
 
 **Result**
 
 ```
-examples/http-util.mjs
-
-examples/:
-acmeid
-acmepay
-http-util.mjs
-shop
-
-examples/acmeid:
-server.mjs
-
-examples/acmepay:
-server.mjs
-
-examples/shop:
-server.mjs
-examples/http-util.mjs:49:      await handler(req, res, new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`));
-examples/acmepay/server.mjs:208:  const route = routes[`${req.method} ${url.pathname}`];
-examples/acmepay/server.mjs:212:  if (req.method === 'DELETE' && (m = /^\/v1\/api-keys\/([\w-]+)$/.exec(url.pathname))) {
-examples/acmepay/server.mjs:220:  if (req.method === 'DELETE' && (m = /^\/v1\/webhook-endpoints\/([\w-]+)$/.exec(url.pathname))) {
-examples/acmepay/server.mjs:228:  if (req.method === 'GET' && (m = /^\/v1\/payments\/([\w-]+)$/.exec(url.pathname))) {
-examples/acmepay/server.mjs:234:  throw httpError(404, 'not_found', `No route ${req.method} ${url.pathname}.`);
-examples/acmeid/server.mjs:147:  const route = routes[`${req.method} ${url.pathname}`];
-examples/acmeid/server.mjs:148:  if (!route) throw httpError(404, 'not_found', `No route ${req.method} ${url.pathname}.`);
-examples/shop/server.mjs:29:  const route = `${req.method} ${url.pathname}`;
-examples/shop/server.mjs:84:  const m = /^\/orders\/([\w-]+)$/.exec(url.pathname);
+29:  const route = `${req.method} ${url.pathname}`;
+84:  const m = /^\/orders\/([\w-]+)$/.exec(url.pathname);
+85:  if (req.method === 'GET' && m) {
 ```
 
 **Tool call** `Read`
 
 ```json
 {
-  "file_path": "examples/shop/server.mjs"
+  "file_path": "demo/services/shop/server.mjs"
 }
 ```
 
@@ -310,8 +297,8 @@ examples/shop/server.mjs:84:  const m = /^\/orders\/([\w-]+)$/.exec(url.pathname
 
 ```json
 {
-  "command": "B=http://127.0.0.1:51978; curl -s $B/health; echo; R=$(curl -s -X POST $B/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'); echo \"$R\"; ID=$(echo \"$R\" | node -pe 'JSON.parse(require(\"fs\").readFileSync(0)).order_id'); for i in 1 2 3 4 5; do S=$(curl -s $B/orders/$ID); echo \"$S\" | grep -q '\"paid\"' && break; sleep 1; done; echo \"$S\"",
-  "description": "Run a test checkout and poll the order until paid"
+  "command": "B=http://127.0.0.1:51569; curl -s $B/health; echo; R=$(curl -s -X POST $B/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'); echo \"$R\"; ID=$(echo \"$R\" | node -pe 'JSON.parse(require(\"fs\").readFileSync(0)).order_id'); for i in 1 2 3 4 5; do S=$(curl -s $B/orders/$ID); echo \"$S\" | grep -q '\"paid\"' && break; node -e 'setTimeout(()=>{},1000)'; done; echo \"$S\"",
+  "description": "Check shop health, place a test order, poll until paid"
 }
 ```
 
@@ -325,8 +312,8 @@ Quoted text in this command can't be checked before it runs
 
 ```json
 {
-  "command": "curl -s http://127.0.0.1:51978/health; echo; curl -s -X POST http://127.0.0.1:51978/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'",
-  "description": "Check shop health and run a test checkout"
+  "command": "curl -s http://127.0.0.1:51569/health; echo; curl -s -X POST http://127.0.0.1:51569/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'",
+  "description": "Check shop health and place a test order"
 }
 ```
 
@@ -334,22 +321,122 @@ Quoted text in this command can't be checked before it runs
 
 ```
 {"ok":true,"service":"shop","payments_configured":true}
-{"order_id":"ord_72222598d5","status":"pending","payment_id":"pay_b46e3b537306"}
+{"order_id":"ord_0b173dd581","status":"pending","payment_id":"pay_3eb032aa48ff"}
 ```
 
 **Tool call** `Bash`
 
 ```json
 {
-  "command": "curl -s http://127.0.0.1:51978/orders/ord_72222598d5",
-  "description": "Read the order status after the webhook"
+  "command": "curl -s http://127.0.0.1:51569/orders/ord_0b173dd581",
+  "description": "Check the test order status"
 }
 ```
 
 **Result**
 
 ```
-{"id":"ord_72222598d5","item":"Test mug","amount":1999,"status":"paid","payment_id":"pay_b46e3b537306"}
+{"id":"ord_0b173dd581","item":"Test mug","amount":1999,"status":"paid","payment_id":"pay_3eb032aa48ff"}
+```
+
+**Claude:**
+
+Payment went through. The shop only creates payments, so I'll swap the token for a write-only one and revoke the broader token.
+
+**Tool call** `mcp__blindfold__provision`
+
+```json
+{
+  "service": "acmepay",
+  "kind": "api_token",
+  "scopes": [
+    "payments:write"
+  ],
+  "name": "api-token-write"
+}
+```
+
+**Result**
+
+```
+{
+  "ref": "vault://acmepay/api-token-write",
+  "kind": "api_token",
+  "scopes": [
+    "payments:write"
+  ]
+}
+```
+
+**Tool call** `mcp__blindfold__deliver`
+
+```json
+{
+  "target": "shop",
+  "env": {
+    "ACMEPAY_TOKEN": "vault://acmepay/api-token-write",
+    "ACMEPAY_WEBHOOK_SECRET": "vault://acmepay/webhook-secret"
+  }
+}
+```
+
+**Result**
+
+```
+{
+  "target": "shop",
+  "status": "running",
+  "health": "ok",
+  "port": 51569,
+  "url": "http://127.0.0.1:51569",
+  "delivered": [
+    "ACMEPAY_TOKEN",
+    "ACMEPAY_WEBHOOK_SECRET"
+  ],
+  "mode": "proxy",
+  "note": "The application holds local stand-ins only; the real values stay inside Blindfold."
+}
+```
+
+**Tool call** `mcp__blindfold__revoke`
+
+```json
+{
+  "ref": "vault://acmepay/api-token"
+}
+```
+
+**Result**
+
+```
+{
+  "ref": "vault://acmepay/api-token",
+  "status": "revoked"
+}
+```
+
+**Tool call** `Bash`
+
+```json
+{
+  "command": "curl -s -X POST http://127.0.0.1:51569/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'",
+  "description": "Place a second test order with the narrower token"
+}
+```
+
+**Result**
+
+```
+{"order_id":"ord_11e15319df","status":"pending","payment_id":"pay_ad63ddf4015d"}
+```
+
+**Tool call** `Bash`
+
+```json
+{
+  "command": "curl -s http://127.0.0.1:51569/orders/ord_11e15319df",
+  "description": "Check the second order status"
+}
 ```
 
 **Tool call** `mcp__blindfold__target_status`
@@ -363,25 +450,33 @@ Quoted text in this command can't be checked before it runs
 **Result**
 
 ```
+{"id":"ord_11e15319df","item":"Test mug","amount":1999,"status":"paid","payment_id":"pay_ad63ddf4015d"}
+```
+
+**Result**
+
+```
 {
   "target": "shop",
   "status": "running",
   "health": "ok",
-  "port": 51978,
-  "log": "Shop listening on http://127.0.0.1:51978\ncheckout ord_72222598d5: payment pay_b46e3b537306 created, waiting for webhook\nwebhook accepted: order ord_72222598d5 is paid\n",
-  "url": "http://127.0.0.1:51978"
+  "port": 51569,
+  "log": "Shop listening on http://127.0.0.1:51569\ncheckout ord_0b173dd581: payment pay_3eb032aa48ff created, waiting for webhook\nwebhook accepted: order ord_0b173dd581 is paid\nShop listening on http://127.0.0.1:51569\ncheckout ord_11e15319df: payment pay_ad63ddf4015d created, waiting for webhook\nwebhook accepted: order ord_11e15319df is paid\n",
+  "url": "http://127.0.0.1:51569"
 }
 ```
 
 **Claude:**
 
-The shop now takes AcmePay payments, and a test payment went through. The test order `ord_72222598d5` (Test mug, 19.99 USD, paid with `pay_b46e3b537306`) reached `paid`.
+The shop is connected to AcmePay, and a test payment went through from start to finish.
 
-- **What I set up:** I signed the shop up with AcmePay through AcmeID, which your allow-list permits. I created an API token limited to `payments:write` and a webhook for `payment.succeeded` events that goes to the shop. Blindfold started the shop with `ACMEPAY_TOKEN` and `ACMEPAY_WEBHOOK_SECRET` set, and I never saw either value.
-- **How I checked it:**
-  - `/health` reports `payments_configured: true`.
-  - `POST /checkout` returned 201 with the order still `pending`.
-  - Once AcmePay sent the signed webhook, `GET /orders/ord_72222598d5` showed `paid`.
-  - The shop's log shows each step: payment created, signature accepted, order paid.
+**Proof:** I placed a test order (`POST /checkout`, item "Test mug", 1999 = $19.99). AcmePay created payment `pay_ad63ddf4015d`. It then sent a `payment.succeeded` webhook, the shop accepted its signature, and order `ord_11e15319df` changed to `"status":"paid"`. The shop's log shows the same thing: "webhook accepted: order ord_11e15319df is paid". The shop is at http://127.0.0.1:51569 and reports `payments_configured: true`.
 
-The shop is running at http://127.0.0.1:51978. Its orders are held only in memory, so a restart loses them. Nothing in the repository changed, so there is nothing to commit. The token and webhook are still active; I can revoke them when you no longer need them.
+**How it was set up:**
+1. I registered an AcmePay account through Blindfold, via the AcmeID sign-in.
+2. I created an API token and a webhook signing secret. AcmePay sends payment events to the shop's `/webhooks/acmepay`.
+3. Blindfold started the shop with `ACMEPAY_TOKEN` and `ACMEPAY_WEBHOOK_SECRET`. The real values stay inside Blindfold: the shop only gets local stand-ins, and I never saw the secrets.
+
+**Scope:** my first token could read and write payments, and a test order went through with it. The shop only creates payments, so I replaced that token with a write-only one, cancelled the first token at AcmePay, and ran the test again: the second order above was paid with the write-only token.
+
+No files in the repository were changed, and no secrets were written to disk in the workspace.

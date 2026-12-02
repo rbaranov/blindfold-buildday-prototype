@@ -17,8 +17,8 @@ function setup({ policy = ['fakepay'], withIdentity = true } = {}) {
     title: 'FakePay',
     registration: 'through the identity provider',
     kinds: {
-      api_token: { description: 'token', maxScopes: ['read', 'write'], defaultName: 'api-token' },
-      webhook: { description: 'webhook', events: ['paid'], defaultName: 'webhook-secret', needs: 'target' },
+      api_token: { description: 'token', maxScopes: ['read', 'write'], defaultName: 'api-token', role: 'credential' },
+      webhook: { description: 'webhook', events: ['paid'], defaultName: 'webhook-secret', needs: 'target', role: 'signature' },
     },
     async register(ctx) { calls.push(['register', ctx.identity]); return { value: ACCOUNT, providerId: 'acct_1', via: 'FakeID', termsAccepted: '1', account: 'o@example.test' }; },
     async provision(kind, params, ctx) { calls.push(['provision', kind, params, ctx.accountKey]); return { value: TOKEN, providerId: 'key_1', scopes: params.scopes, url: params.url }; },
@@ -28,7 +28,7 @@ function setup({ policy = ['fakepay'], withIdentity = true } = {}) {
     services: { fakepay: { baseUrl: 'http://127.0.0.1:1' } },
     policy: { register: policy },
     identity: { ref: 'vault://identity/fakeid' },
-    targets: { app: { type: 'process', command: 'node', args: [], port: 1, webhookPath: '/hook', acceptsEnv: ['APP_TOKEN'] } },
+    targets: { app: { type: 'process', mode: 'direct', command: 'node', args: [], port: 1, webhookPath: '/hook', acceptsEnv: ['APP_TOKEN'] } },
   };
   const vault = new MemoryVault();
   const audit = { lines: [], record(...args) { this.lines.push(JSON.stringify(args)); } };
@@ -111,4 +111,14 @@ test('account keys and identities never leave; targets accept only declared vari
   await assert.rejects(broker.revoke({ ref: 'vault://fakepay/account' }), { code: 'not_revocable' });
   await broker.revoke({ ref: 'vault://fakepay/api-token' });
   await assert.rejects(broker.deliver({ target: 'app', env: { APP_TOKEN: 'vault://fakepay/api-token' } }), { code: 'revoked' });
+});
+
+test('a recipe file that changed since the owner approved it is refused', async () => {
+  const { fileHash, loadRecipes } = await import('../src/broker/recipes.mjs');
+  const { fileURLToPath } = await import('node:url');
+  const module = fileURLToPath(new URL('../demo/recipes/acmepay.mjs', import.meta.url));
+  const loaded = await loadRecipes({ recipes: { acmepay: { module, sha256: fileHash(module) } } });
+  assert.equal(loaded.acmepay.service, 'acmepay');
+  await assert.rejects(loadRecipes({ recipes: { acmepay: { module, sha256: '0'.repeat(64) } } }), { code: 'recipe_changed' });
+  await assert.rejects(loadRecipes({ recipes: { acmepay: { module: `${module}.missing`, sha256: 'x' } } }), { code: 'recipe_missing' });
 });

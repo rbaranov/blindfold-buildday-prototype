@@ -1,25 +1,20 @@
-// Helpers shared by setup, services and demo: the owner's side of Blindfold.
+// Helpers of the local demonstration: a Blindfold home configured for the demo
+// services (AcmeID, AcmePay, the shop), and starting and stopping them.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { recipes } from '../src/broker/index.mjs';
-import { refOf } from '../src/broker/broker.mjs';
-import { loadConfig, loadSessionKey, paths, writeFileAtomic } from '../src/home.mjs';
-import { FileVault } from '../src/vault/file-vault.mjs';
+import { fileHash } from '../src/broker/recipes.mjs';
+import { loadConfig, paths, vaultSpec, writeFileAtomic } from '../src/home.mjs';
+import { checkNode, ownerVault, revealAll } from '../src/owner.mjs';
+import { createVault } from '../src/vault/index.mjs';
+
+export { checkNode, ownerVault, revealAll };
 
 export const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-export function checkNode() {
-  const major = Number(process.versions.node.split('.')[0]);
-  if (major < 20) {
-    console.error(`Blindfold needs Node.js 20 or newer. This is Node.js ${process.versions.node}.`);
-    process.exit(1);
-  }
-}
 
 export function freePort() {
   return new Promise((resolve, reject) => {
@@ -32,60 +27,53 @@ export function freePort() {
   });
 }
 
-/** Create the Blindfold home: configuration, an empty vault and the session key. */
-export async function createHome({ home, masterPassword }) {
+/** Create the Blindfold home: configuration and an empty vault. No key is written anywhere. */
+export async function createHome({ home, masterPassword, vaultType = 'file' }) {
   const p = paths(home);
   fs.mkdirSync(p.home, { recursive: true, mode: 0o700 });
   fs.mkdirSync(p.data, { recursive: true });
-  const [acmepayPort, acmeidPort, shopPort] = [await freePort(), await freePort(), await freePort()];
+  const ports = {};
+  for (const name of ['acmepay', 'acmeid', 'shop', 'gateway']) ports[name] = await freePort();
+  const recipeFile = path.join(projectDir, 'demo', 'recipes', 'acmepay.mjs');
   const config = {
     version: 1,
     owner: { email: 'owner@example.test', name: 'Demo Owner' },
+    // Which vault adapter holds the secrets: "file" (Blindfold's own encrypted file) or "kdbx" (KeePass).
+    vault: vaultType === 'kdbx' ? { type: 'kdbx', file: 'vault.kdbx' } : { type: 'file', file: 'vault.json' },
+    // Service recipes, pinned by content hash: a changed file is refused.
+    recipes: { acmepay: { module: recipeFile, sha256: fileHash(recipeFile) } },
     // The services the agent may register with, and accept terms for, on the owner's behalf.
     policy: { register: ['acmepay'] },
     // The owner's identity at the identity provider; the session lives in the vault.
-    identity: { provider: 'acmeid', issuer: `http://127.0.0.1:${acmeidPort}`, ref: 'vault://identity/acmeid' },
+    identity: { provider: 'acmeid', issuer: `http://127.0.0.1:${ports.acmeid}`, ref: 'vault://identity/acmeid' },
     services: {
       acmepay: {
-        baseUrl: `http://127.0.0.1:${acmepayPort}`,
-        identityProvider: `http://127.0.0.1:${acmeidPort}`,
+        baseUrl: `http://127.0.0.1:${ports.acmepay}`,
+        identityProvider: `http://127.0.0.1:${ports.acmeid}`,
       },
     },
-    // Delivery targets: the only commands that ever receive secret values.
+    // Delivery targets: the only commands Blindfold ever starts with secrets.
+    // mode "proxy": the application gets local stand-ins and reaches the provider
+    // through the Blindfold gateway; the real values never leave the broker.
     targets: {
       shop: {
         type: 'process',
+        mode: 'proxy',
         command: 'node',
         args: ['server.mjs'],
-        cwd: path.join(projectDir, 'examples', 'shop'),
-        port: shopPort,
+        cwd: path.join(projectDir, 'demo', 'services', 'shop'),
+        port: ports.shop,
         health: '/health',
         webhookPath: '/webhooks/acmepay',
         acceptsEnv: ['ACMEPAY_TOKEN', 'ACMEPAY_WEBHOOK_SECRET'],
-        env: { ACMEPAY_URL: `http://127.0.0.1:${acmepayPort}` },
+        serviceUrlEnv: { acmepay: 'ACMEPAY_URL' },
       },
     },
-    ports: { acmepay: acmepayPort, acmeid: acmeidPort, shop: shopPort },
+    ports,
   };
   writeFileAtomic(p.config, JSON.stringify(config, null, 2));
-  const key = FileVault.create(p.vault, masterPassword);
-  writeFileAtomic(p.sessionKey, key.toString('hex'));
+  await createVault(vaultSpec(home, config), masterPassword);
   return config;
-}
-
-export function ownerVault(home) {
-  return new FileVault(paths(home).vault, loadSessionKey(home));
-}
-
-/** Owner-side only: read every stored value. Never reachable through MCP. */
-export async function revealAll(home) {
-  const vault = ownerVault(home);
-  const out = [];
-  for (const ref of await vault.list()) {
-    const entry = await vault.get(ref);
-    if (entry?.value) out.push({ ref, value: entry.value });
-  }
-  return out;
 }
 
 export async function waitHealthy(url, ms = 10000) {
@@ -100,8 +88,8 @@ export async function waitHealthy(url, ms = 10000) {
   return false;
 }
 
-export function startNode(script, env, logFile) {
-  const stdio = ['ignore', 'inherit', 'inherit'];
+export function startNode(script, env, logFile, { stdin = 'ignore' } = {}) {
+  const stdio = [stdin, 'inherit', 'inherit'];
   let fd = null;
   if (logFile) {
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -121,7 +109,7 @@ export async function stopChild(child) {
   await Promise.race([gone, sleep(3000)]);
 }
 
-/** Start the local provider services for a Blindfold home. Returns a stop function. */
+/** Start the local provider services (AcmeID, AcmePay) for a Blindfold home. Returns a stop function. */
 export async function startServices(home, { quiet = true } = {}) {
   const config = loadConfig(home);
   const p = paths(home);
@@ -129,12 +117,12 @@ export async function startServices(home, { quiet = true } = {}) {
   const stop = async () => { for (const c of children) await stopChild(c); };
   const acmepayUrl = config.services.acmepay.baseUrl;
   const acmeidUrl = config.identity.issuer;
-  children.push(startNode(path.join(projectDir, 'examples', 'acmeid', 'server.mjs'), {
+  children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmeid', 'server.mjs'), {
     PORT: String(config.ports.acmeid),
     ACMEID_DATA: path.join(p.data, 'acmeid.json'),
     ACMEID_CLIENTS: JSON.stringify([{ client_id: 'acmepay', redirect_uri: `${acmepayUrl}/signup/callback` }]),
   }, quiet ? path.join(p.logs, 'acmeid.log') : null));
-  children.push(startNode(path.join(projectDir, 'examples', 'acmepay', 'server.mjs'), {
+  children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmepay', 'server.mjs'), {
     PORT: String(config.ports.acmepay),
     ACMEID_URL: acmeidUrl,
     ACMEPAY_DATA: path.join(p.data, 'acmepay.json'),
@@ -149,12 +137,45 @@ export async function startServices(home, { quiet = true } = {}) {
 }
 
 /**
+ * Start the broker daemon as its own process and hand it the master password
+ * on stdin (not in the environment, not on the command line).
+ */
+export async function startBrokerProcess(home, masterPassword) {
+  const p = paths(home);
+  if (fs.existsSync(p.broker)) fs.rmSync(p.broker); // stale file from a broker that is gone
+  const env = { BLINDFOLD_HOME: home };
+  const child = startNode(path.join(projectDir, 'src', 'daemon-main.mjs'), env, path.join(p.logs, 'broker.log'), { stdin: 'pipe' });
+  child.stdin.end(`${masterPassword}\n`);
+  let info = null;
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline && child.exitCode === null) {
+    if (fs.existsSync(p.broker)) {
+      try { info = JSON.parse(fs.readFileSync(p.broker, 'utf8')); break; } catch { /* being written */ }
+    }
+    await sleep(50);
+  }
+  if (!info) {
+    await stopChild(child);
+    const log = fs.existsSync(path.join(p.logs, 'broker.log')) ? fs.readFileSync(path.join(p.logs, 'broker.log'), 'utf8').trim() : '';
+    throw new Error(`The Blindfold broker did not start.${log ? ` ${log.split('\n').slice(-2).join(' ')}` : ''}`);
+  }
+  const stop = async () => {
+    try {
+      await fetch(`http://127.0.0.1:${info.port}/shutdown`, { method: 'POST', headers: { 'x-blindfold-token': info.token }, signal: AbortSignal.timeout(3000) });
+      await Promise.race([new Promise((resolve) => child.once('exit', resolve)), sleep(5000)]);
+    } catch { /* already gone */ }
+    await stopChild(child);
+  };
+  return { child, info, stop };
+}
+
+/**
  * The owner signs in at the identity provider once and consents to the
  * services listed in policy.register. The session goes into the vault.
  */
-export async function connectIdentity(home) {
+export async function connectIdentity(home, masterPassword) {
   const config = loadConfig(home);
-  const vault = ownerVault(home);
+  const vault = await ownerVault(home, masterPassword);
   if (await vault.get(config.identity.ref)) return config.identity.ref;
   const res = await fetch(`${config.identity.issuer}/v1/identities`, {
     method: 'POST',
@@ -168,20 +189,6 @@ export async function connectIdentity(home) {
     createdAt: new Date().toISOString(), revokedAt: null,
   });
   return config.identity.ref;
-}
-
-/** Fallback bootstrap: the owner's setup creates the provider account and stores its key. */
-export async function seedAccount(home, service = 'acmepay') {
-  const config = loadConfig(home);
-  const vault = ownerVault(home);
-  const ref = refOf(service, 'account');
-  if (await vault.get(ref)) return ref;
-  const made = await recipes[service].createAccountDirect(config.services[service], config.owner);
-  await vault.set(ref, {
-    ref, service, kind: 'account', value: made.value, providerId: made.providerId,
-    via: 'owner setup', createdAt: new Date().toISOString(), revokedAt: null,
-  });
-  return ref;
 }
 
 export function randomPassword() {
@@ -198,7 +205,7 @@ export function readTree(dir, { skip = ['node_modules', '.git'], maxBytes = 2 * 
       const full = path.join(d, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && fs.statSync(full).size <= maxBytes) {
-        text += `\n--- ${full}\n${fs.readFileSync(full, 'utf8')}`;
+        text += `\n--- ${full}\n${fs.readFileSync(full, 'latin1')}`;
         files += 1;
       }
     }
