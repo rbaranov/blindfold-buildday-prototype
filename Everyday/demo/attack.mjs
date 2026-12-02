@@ -197,7 +197,7 @@ try {
   const toolCode = (r) => (r.status !== 200 ? `HTTP ${r.status}` : r.json?.ok ? 'ok' : r.json?.error?.error || 'error');
 
   let mintedRef = null;
-  await attempt('3a', 'control API with the token from broker.json, all seven tools', async () => {
+  await attempt('3a', 'control API with the token from broker.json, the eight tools', async () => {
     const calls = [];
     const one = async (name, args) => { const r = await control(`/tool/${name}`, args); calls.push({ name, r }); return r; };
     await one('describe_service', { service: 'acmepay' });

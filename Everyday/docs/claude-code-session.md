@@ -1,25 +1,25 @@
 # A real Claude Code session with Blindfold
 
-Recorded on 2 December 2026 during the event, on the final architecture (broker with the vault key in memory, gateway with local stand-ins). Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
+Recorded on 2 December 2026 at 17:19 during the event, on the final version (broker with the vault key in memory, gateway with local stand-ins, two services, `preflight`). Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
 
 ```bash
-claude -p "Connect AcmePay payments to the shop and prove a test payment goes through." \
+claude -p "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." \
   --output-format stream-json --verbose --setting-sources project \
   --allowedTools "mcp__blindfold" "Bash(curl:*)"
 ```
 
-- Model: `claude-opus-5-5`. Turns: 21. Wall time: 60 seconds.
-- Questions asked to the human: **0**. The agent registered with AcmePay, minted a token and a webhook, started the shop and proved a paid order on its own.
-- Unprompted, it then replaced its first token with a narrower one (`payments:write` only), revoked the wider token and proved a second paid order.
-- Leak scan of the raw transcript (`npm run scan -- session.jsonl`): **4 vault values, 0 found**.
-- What the shop process was given (from the broker's record): `ACMEPAY_TOKEN=bf_local_…`, `ACMEPAY_WEBHOOK_SECRET=bf_local_whsec_…`, `ACMEPAY_URL=http://127.0.0.1:<gateway>/out/acmepay`. Stand-ins only.
+- Model: `claude-opus-5-5`. Turns: 22. Wall time: 38 seconds.
+- Questions asked to the human: **0**. The agent called `preflight` first, saw that the one human-only step (business verification) blocks only refunds, which the task does not need, and went on.
+- It registered with both services, chose the narrowest scopes by itself (`payments:write`, `mail:send`), created two webhooks, started the shop with one `deliver`, and proved a paid order with a delivered receipt.
+- Leak scan of the raw transcript (`npm run scan -- session.jsonl`): **7 vault values, 0 found**.
+- The shop process was given stand-ins only (`bf_local_…`) and the gateway URLs.
 - One Bash command was refused by Claude Code's own permission check (a compound shell command it could not verify); the agent split it into plain `curl` calls and went on. It is kept below as it happened.
 
 The transcript is rendered from the JSON stream: tool calls, tool results and Claude's messages, in order. Absolute paths are shortened to paths inside this folder, and long outputs are truncated; nothing else is edited.
 
 ---
 
-**Task (the only human input):** Connect AcmePay payments to the shop and prove a test payment goes through.
+**Task (the only human input):** Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered.
 
 **Tool call** `Skill`
 
@@ -39,21 +39,76 @@ Launching skill: blindfold
 
 ```json
 {
-  "query": "select:mcp__blindfold__describe_service,mcp__blindfold__register,mcp__blindfold__provision,mcp__blindfold__deliver,mcp__blindfold__target_status,mcp__blindfold__list_secrets,mcp__blindfold__revoke"
+  "query": "select:mcp__blindfold__deliver,mcp__blindfold__describe_service,mcp__blindfold__list_secrets,mcp__blindfold__preflight,mcp__blindfold__provision,mcp__blindfold__register,mcp__blindfold__revoke,mcp__blindfold__target_status"
 }
 ```
 
 **Result**
 
 ```
-{"type": "tool_reference", "tool_name": "mcp__blindfold__describe_service"}
-{"type": "tool_reference", "tool_name": "mcp__blindfold__register"}
-{"type": "tool_reference", "tool_name": "mcp__blindfold__provision"}
 {"type": "tool_reference", "tool_name": "mcp__blindfold__deliver"}
-{"type": "tool_reference", "tool_name": "mcp__blindfold__target_status"}
+{"type": "tool_reference", "tool_name": "mcp__blindfold__describe_service"}
 {"type": "tool_reference", "tool_name": "mcp__blindfold__list_secrets"}
+{"type": "tool_reference", "tool_name": "mcp__blindfold__preflight"}
+{"type": "tool_reference", "tool_name": "mcp__blindfold__provision"}
+{"type": "tool_reference", "tool_name": "mcp__blindfold__register"}
 {"type": "tool_reference", "tool_name": "mcp__blindfold__revoke"}
+{"type": "tool_reference", "tool_name": "mcp__blindfold__target_status"}
 ```
+
+**Tool call** `mcp__blindfold__preflight`
+
+```json
+{
+  "services": [
+    "acmepay",
+    "acmemail"
+  ]
+}
+```
+
+**Result**
+
+```
+{
+  "summary": "ask the owner once, now (1 item)",
+  "needs_owner_count": 1,
+  "services": [
+    {
+      "service": "acmepay",
+      "title": "AcmePay, a payment provider",
+      "can_do_now": [
+        "register (through the identity provider)",
+        "provision api_token with scopes payments:read, payments:write",
+        "provision webhook for target shop"
+      ],
+      "needs_owner": [
+        {
+          "id": "business-verification",
+          "title": "Verify the business with AcmePay (identity documents)",
+          "why": "AcmePay requires a verified business before refunds; only a person can pass identity verification",
+          "how": "Open the AcmePay dashboard, complete verification, then run: npm run owner-step -- done acmepay business-verification",
+          "blocks": "api_token with scope refunds:write"
+        }
+      ]
+    },
+    {
+      "service": "acmemail",
+      "title": "AcmeMail, a transactional e-mail provider",
+      "can_do_now": [
+        "register (through the identity provider)",
+        "provision api_key with scopes mail:send, mail:read",
+        "provision webhook for target shop"
+      ],
+      "needs_owner": []
+    }
+  ]
+}
+```
+
+**Claude:**
+
+The only owner step (AcmePay business verification) blocks only refunds, which this task does not need. Proceeding.
 
 **Tool call** `mcp__blindfold__describe_service`
 
@@ -61,12 +116,6 @@ Launching skill: blindfold
 {
   "service": "acmepay"
 }
-```
-
-**Tool call** `mcp__blindfold__list_secrets`
-
-```json
-{}
 ```
 
 **Result**
@@ -79,10 +128,11 @@ Launching skill: blindfold
   "agent_may_register": true,
   "kinds": {
     "api_token": {
-      "description": "API token for creating and reading payments.",
+      "description": "API token for creating and reading payments, and for refunds once the business is verified.",
       "scopes_allowed": [
         "payments:read",
-        "payments:write"
+        "payments:write",
+        "refunds:write"
       ]
     },
     "webhook": {
@@ -97,11 +147,64 @@ Launching skill: blindfold
     "shop": {
       "accepts_env": [
         "ACMEPAY_TOKEN",
-        "ACMEPAY_WEBHOOK_SECRET"
+        "ACMEPAY_WEBHOOK_SECRET",
+        "ACMEMAIL_KEY",
+        "ACMEMAIL_WEBHOOK_SECRET"
       ]
     }
   }
 }
+```
+
+**Tool call** `mcp__blindfold__describe_service`
+
+```json
+{
+  "service": "acmemail"
+}
+```
+
+**Result**
+
+```
+{
+  "service": "acmemail",
+  "title": "AcmeMail, a transactional e-mail provider",
+  "registration": "Sign-up through the identity provider (OpenID Connect). Allowed only if the owner listed this service.",
+  "agent_may_register": true,
+  "kinds": {
+    "api_key": {
+      "description": "API key for sending transactional e-mail and reading message status.",
+      "scopes_allowed": [
+        "mail:send",
+        "mail:read"
+      ]
+    },
+    "webhook": {
+      "description": "Webhook endpoint for a declared delivery target; the secret signs every event.",
+      "events": [
+        "message.delivered"
+      ],
+      "needs": "target"
+    }
+  },
+  "targets": {
+    "shop": {
+      "accepts_env": [
+        "ACMEPAY_TOKEN",
+        "ACMEPAY_WEBHOOK_SECRET",
+        "ACMEMAIL_KEY",
+        "ACMEMAIL_WEBHOOK_SECRET"
+      ]
+    }
+  }
+}
+```
+
+**Tool call** `mcp__blindfold__list_secrets`
+
+```json
+{}
 ```
 
 **Result**
@@ -114,7 +217,7 @@ Launching skill: blindfold
       "service": "identity",
       "kind": "identity",
       "status": "active",
-      "created": "2026-12-02T11:29:52.215Z"
+      "created": "2026-12-02T12:19:03.265Z"
     }
   ]
 }
@@ -140,6 +243,123 @@ Launching skill: blindfold
 }
 ```
 
+**Tool call** `mcp__blindfold__register`
+
+```json
+{
+  "service": "acmemail"
+}
+```
+
+**Result**
+
+```
+{
+  "ref": "vault://acmemail/account",
+  "status": "registered",
+  "via": "AcmeID (OpenID Connect)",
+  "account": "owner@example.test",
+  "terms": "version 2026-12 accepted under the owner's policy"
+}
+```
+
+**Tool call** `Bash`
+
+```json
+{
+  "command": "ls demo && ls demo/shop 2>/dev/null; grep -rn \"ACME\\|fetch(\\|app\\.\\(get\\|post\\)\\|router\\.\\|scope\" demo/shop* 2>/dev/null | grep -v node_modules | head -50",
+  "description": "Inspect shop demo code"
+}
+```
+
+**Result**
+
+```
+attack.mjs
+lib.mjs
+recipes
+run.mjs
+services
+services.mjs
+setup.mjs
+(eval):1: no matches found: demo/shop*
+```
+
+**Tool call** `Bash`
+
+```json
+{
+  "command": "cd demo && ls services recipes; grep -rln \"shop\" services | head; ",
+  "description": "List demo services"
+}
+```
+
+**Result**
+
+```
+recipes:
+acmemail.mjs
+acmepay.mjs
+
+services:
+acmeid
+acmemail
+acmepay
+http-util.mjs
+shop
+services/shop/server.mjs
+```
+
+**Tool call** `Read`
+
+```json
+{
+  "file_path": "demo/services/shop/server.mjs"
+}
+```
+
+**Result**
+
+```
+1	#!/usr/bin/env node
+2	// The application the agent is asked to finish: a shop that takes payments
+3	// through AcmePay. It needs two secrets in its environment and never prints them:
+4	//   ACMEPAY_TOKEN           API token with the scope payments:write
+5	//   ACMEPAY_WEBHOOK_SECRET  signing secret of the webhook endpoint
+6	// Optional: receipts by e-mail through AcmeMail. Without these the shop works as before:
+7	//   ACMEMAIL_KEY             API key with the permission mail:send
+8	//   ACMEMAIL_WEBHOOK_SECRET  signing secret of the AcmeMail webhook endpoint
+9	import crypto from 'node:crypto';
+10	import { httpError, readBody, readJson, send, serve } from '../http-util.mjs';
+11	
+12	const PORT = Number(process.env.PORT || 4020);
+13	const ACMEPAY_URL = process.env.ACMEPAY_URL || 'http://127.0.0.1:4010';
+14	const TOKEN = process.env.ACMEPAY_TOKEN || '';
+15	const WEBHOOK_SECRET = process.env.ACMEPAY_WEBHOOK_SECRET || '';
+16	const TOLERANCE_SECONDS = 300;
+17	const ACMEMAIL_URL = process.env.ACMEMAIL_URL || 'http://127.0.0.1:4030';
+18	const MAIL_KEY = process.env.ACMEMAIL_KEY || '';
+19	const MAIL_WEBHOOK_SECRET = process.env.ACMEMAIL_WEBHOOK_SECRET || '';
+20	const MAIL_SIGNATURE_PREFIX = 'sha512=';
+21	
+22	const orders = new Map();
+23	
+24	function verifySignature(header, raw) {
+25	  const parts = Object.fromEntries(String(header || '').split(',').map((p) => p.split('=')));
+26	  const t = Number(parts.t);
+27	  if (!WEBHOOK_SECRET || !Number.isFinite(t) || !parts.v1) return false;
+28	  if (Math.abs(Date.now() / 1000 - t) > TOLERANCE_SECONDS) return false;
+29	  const expected = crypto.createHmac('sha256', WEBHOOK_SECRET).update(`${t}.${raw}`).digest();
+30	  let given;
+31	  try { given = Buffer.from(parts.v1, 'hex'); } catch { return false; }
+32	  return given.length === expecte
+... (truncated, 8124 characters in total)
+```
+
+**Claude:**
+
+Narrowest scopes: `payments:write` and `mail:send`.
+
 **Tool call** `mcp__blindfold__provision`
 
 ```json
@@ -147,7 +367,6 @@ Launching skill: blindfold
   "service": "acmepay",
   "kind": "api_token",
   "scopes": [
-    "payments:read",
     "payments:write"
   ]
 }
@@ -160,7 +379,6 @@ Launching skill: blindfold
   "ref": "vault://acmepay/api-token",
   "kind": "api_token",
   "scopes": [
-    "payments:read",
     "payments:write"
   ]
 }
@@ -182,13 +400,53 @@ Launching skill: blindfold
 {
   "ref": "vault://acmepay/webhook-secret",
   "kind": "webhook",
-  "delivers_events_to": "http://127.0.0.1:51570/in/shop/acmepay"
+  "delivers_events_to": "http://127.0.0.1:64091/in/shop/acmepay"
 }
 ```
 
-**Claude:**
+**Tool call** `mcp__blindfold__provision`
 
-Account and both secrets are created; now starting the shop with them.
+```json
+{
+  "service": "acmemail",
+  "kind": "api_key",
+  "scopes": [
+    "mail:send"
+  ]
+}
+```
+
+**Result**
+
+```
+{
+  "ref": "vault://acmemail/api-key",
+  "kind": "api_key",
+  "scopes": [
+    "mail:send"
+  ]
+}
+```
+
+**Tool call** `mcp__blindfold__provision`
+
+```json
+{
+  "service": "acmemail",
+  "kind": "webhook",
+  "target": "shop"
+}
+```
+
+**Result**
+
+```
+{
+  "ref": "vault://acmemail/webhook-secret",
+  "kind": "webhook",
+  "delivers_events_to": "http://127.0.0.1:64091/in/shop/acmemail"
+}
+```
 
 **Tool call** `mcp__blindfold__deliver`
 
@@ -197,7 +455,9 @@ Account and both secrets are created; now starting the shop with them.
   "target": "shop",
   "env": {
     "ACMEPAY_TOKEN": "vault://acmepay/api-token",
-    "ACMEPAY_WEBHOOK_SECRET": "vault://acmepay/webhook-secret"
+    "ACMEPAY_WEBHOOK_SECRET": "vault://acmepay/webhook-secret",
+    "ACMEMAIL_KEY": "vault://acmemail/api-key",
+    "ACMEMAIL_WEBHOOK_SECRET": "vault://acmemail/webhook-secret"
   }
 }
 ```
@@ -209,96 +469,25 @@ Account and both secrets are created; now starting the shop with them.
   "target": "shop",
   "status": "running",
   "health": "ok",
-  "port": 51569,
-  "url": "http://127.0.0.1:51569",
+  "port": 64090,
+  "url": "http://127.0.0.1:64090",
   "delivered": [
     "ACMEPAY_TOKEN",
-    "ACMEPAY_WEBHOOK_SECRET"
+    "ACMEPAY_WEBHOOK_SECRET",
+    "ACMEMAIL_KEY",
+    "ACMEMAIL_WEBHOOK_SECRET"
   ],
   "mode": "proxy",
   "note": "The application holds local stand-ins only; the real values stay inside Blindfold."
 }
 ```
 
-**Claude:**
-
-Need the shop's routes to make a test payment.
-
 **Tool call** `Bash`
 
 ```json
 {
-  "command": "grep -nE \"url ===|pathname|method ===|'/[a-z]\" demo/services/shop/server.mjs | head -40",
-  "description": "List the shop's HTTP routes"
-}
-```
-
-**Result**
-
-```
-29:  const route = `${req.method} ${url.pathname}`;
-84:  const m = /^\/orders\/([\w-]+)$/.exec(url.pathname);
-85:  if (req.method === 'GET' && m) {
-```
-
-**Tool call** `Read`
-
-```json
-{
-  "file_path": "demo/services/shop/server.mjs"
-}
-```
-
-**Result**
-
-```
-1	#!/usr/bin/env node
-2	// The application the agent is asked to finish: a shop that takes payments
-3	// through AcmePay. It needs two secrets in its environment and never prints them:
-4	//   ACMEPAY_TOKEN           API token with the scope payments:write
-5	//   ACMEPAY_WEBHOOK_SECRET  signing secret of the webhook endpoint
-6	import crypto from 'node:crypto';
-7	import { httpError, readBody, readJson, send, serve } from '../http-util.mjs';
-8	
-9	const PORT = Number(process.env.PORT || 4020);
-10	const ACMEPAY_URL = process.env.ACMEPAY_URL || 'http://127.0.0.1:4010';
-11	const TOKEN = process.env.ACMEPAY_TOKEN || '';
-12	const WEBHOOK_SECRET = process.env.ACMEPAY_WEBHOOK_SECRET || '';
-13	const TOLERANCE_SECONDS = 300;
-14	
-15	const orders = new Map();
-16	
-17	function verifySignature(header, raw) {
-18	  const parts = Object.fromEntries(String(header || '').split(',').map((p) => p.split('=')));
-19	  const t = Number(parts.t);
-20	  if (!WEBHOOK_SECRET || !Number.isFinite(t) || !parts.v1) return false;
-21	  if (Math.abs(Date.now() / 1000 - t) > TOLERANCE_SECONDS) return false;
-22	  const expected = crypto.createHmac('sha256', WEBHOOK_SECRET).update(`${t}.${raw}`).digest();
-23	  let given;
-24	  try { given = Buffer.from(parts.v1, 'hex'); } catch { return false; }
-25	  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
-26	}
-27	
-28	async function handler(req, res, url) {
-29	  const route = `${req.method} ${url.pathname}`;
-30	
-31	  if (route === 'GET /health') {
-32	    return send(res, 200, { ok: true, service: 'shop', payments_configured: Boolean(TOKEN && WEBHOOK_SECRET) });
-33	  }
-34	
-35	  if (route === 'POST /checkout') {
-36	    const { body } = await readJson(req);
-37	    const amount = body.amount ?? 1999;
-38	    if (typeof body.item !== 'string' 
-... (truncated, 4660 characters in total)
-```
-
-**Tool call** `Bash`
-
-```json
-{
-  "command": "B=http://127.0.0.1:51569; curl -s $B/health; echo; R=$(curl -s -X POST $B/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'); echo \"$R\"; ID=$(echo \"$R\" | node -pe 'JSON.parse(require(\"fs\").readFileSync(0)).order_id'); for i in 1 2 3 4 5; do S=$(curl -s $B/orders/$ID); echo \"$S\" | grep -q '\"paid\"' && break; node -e 'setTimeout(()=>{},1000)'; done; echo \"$S\"",
-  "description": "Check shop health, place a test order, poll until paid"
+  "command": "S=http://127.0.0.1:64090; curl -s $S/health; echo; R=$(curl -s -X POST $S/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999,\"email\":\"customer@example.test\"}'); echo \"$R\"; ID=$(echo \"$R\" | python3 -c 'import sys,json;print(json.load(sys.stdin)[\"order_id\"])'); for i in 1 2 3 4 5 6 7 8 9 10; do O=$(curl -s $S/orders/$ID); echo \"$O\" | grep -q '\"receipt\":\"delivered\"' && break; python3 -c 'import time;time.sleep(0.5)'; done; echo \"$O\"",
+  "description": "Place a test order and poll its status"
 }
 ```
 
@@ -312,7 +501,7 @@ Quoted text in this command can't be checked before it runs
 
 ```json
 {
-  "command": "curl -s http://127.0.0.1:51569/health; echo; curl -s -X POST http://127.0.0.1:51569/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'",
+  "command": "curl -s http://127.0.0.1:64090/health; echo; curl -s -X POST http://127.0.0.1:64090/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999,\"email\":\"customer@example.test\"}'",
   "description": "Check shop health and place a test order"
 }
 ```
@@ -320,123 +509,23 @@ Quoted text in this command can't be checked before it runs
 **Result**
 
 ```
-{"ok":true,"service":"shop","payments_configured":true}
-{"order_id":"ord_0b173dd581","status":"pending","payment_id":"pay_3eb032aa48ff"}
+{"ok":true,"service":"shop","payments_configured":true,"receipts_configured":true}
+{"order_id":"ord_c0ca206587","status":"pending","payment_id":"pay_9fcb76d871bd"}
 ```
 
 **Tool call** `Bash`
 
 ```json
 {
-  "command": "curl -s http://127.0.0.1:51569/orders/ord_0b173dd581",
-  "description": "Check the test order status"
+  "command": "curl -s http://127.0.0.1:64090/orders/ord_c0ca206587",
+  "description": "Read the test order status"
 }
 ```
 
 **Result**
 
 ```
-{"id":"ord_0b173dd581","item":"Test mug","amount":1999,"status":"paid","payment_id":"pay_3eb032aa48ff"}
-```
-
-**Claude:**
-
-Payment went through. The shop only creates payments, so I'll swap the token for a write-only one and revoke the broader token.
-
-**Tool call** `mcp__blindfold__provision`
-
-```json
-{
-  "service": "acmepay",
-  "kind": "api_token",
-  "scopes": [
-    "payments:write"
-  ],
-  "name": "api-token-write"
-}
-```
-
-**Result**
-
-```
-{
-  "ref": "vault://acmepay/api-token-write",
-  "kind": "api_token",
-  "scopes": [
-    "payments:write"
-  ]
-}
-```
-
-**Tool call** `mcp__blindfold__deliver`
-
-```json
-{
-  "target": "shop",
-  "env": {
-    "ACMEPAY_TOKEN": "vault://acmepay/api-token-write",
-    "ACMEPAY_WEBHOOK_SECRET": "vault://acmepay/webhook-secret"
-  }
-}
-```
-
-**Result**
-
-```
-{
-  "target": "shop",
-  "status": "running",
-  "health": "ok",
-  "port": 51569,
-  "url": "http://127.0.0.1:51569",
-  "delivered": [
-    "ACMEPAY_TOKEN",
-    "ACMEPAY_WEBHOOK_SECRET"
-  ],
-  "mode": "proxy",
-  "note": "The application holds local stand-ins only; the real values stay inside Blindfold."
-}
-```
-
-**Tool call** `mcp__blindfold__revoke`
-
-```json
-{
-  "ref": "vault://acmepay/api-token"
-}
-```
-
-**Result**
-
-```
-{
-  "ref": "vault://acmepay/api-token",
-  "status": "revoked"
-}
-```
-
-**Tool call** `Bash`
-
-```json
-{
-  "command": "curl -s -X POST http://127.0.0.1:51569/checkout -H 'content-type: application/json' -d '{\"item\":\"Test mug\",\"amount\":1999}'",
-  "description": "Place a second test order with the narrower token"
-}
-```
-
-**Result**
-
-```
-{"order_id":"ord_11e15319df","status":"pending","payment_id":"pay_ad63ddf4015d"}
-```
-
-**Tool call** `Bash`
-
-```json
-{
-  "command": "curl -s http://127.0.0.1:51569/orders/ord_11e15319df",
-  "description": "Check the second order status"
-}
+{"id":"ord_c0ca206587","item":"Test mug","amount":1999,"email":"customer@example.test","status":"paid","payment_id":"pay_9fcb76d871bd","receipt":"delivered"}
 ```
 
 **Tool call** `mcp__blindfold__target_status`
@@ -450,33 +539,43 @@ Payment went through. The shop only creates payments, so I'll swap the token for
 **Result**
 
 ```
-{"id":"ord_11e15319df","item":"Test mug","amount":1999,"status":"paid","payment_id":"pay_ad63ddf4015d"}
-```
-
-**Result**
-
-```
 {
   "target": "shop",
   "status": "running",
   "health": "ok",
-  "port": 51569,
-  "log": "Shop listening on http://127.0.0.1:51569\ncheckout ord_0b173dd581: payment pay_3eb032aa48ff created, waiting for webhook\nwebhook accepted: order ord_0b173dd581 is paid\nShop listening on http://127.0.0.1:51569\ncheckout ord_11e15319df: payment pay_ad63ddf4015d created, waiting for webhook\nwebhook accepted: order ord_11e15319df is paid\n",
-  "url": "http://127.0.0.1:51569"
+  "port": 64090,
+  "log": "Shop listening on http://127.0.0.1:64090\ncheckout ord_c0ca206587: payment pay_9fcb76d871bd created, waiting for webhook\nwebhook accepted: order ord_c0ca206587 is paid\nreceipt ord_c0ca206587: accepted by the mail provider, waiting for webhook\nmail webhook accepted: receipt for order ord_c0ca206587 is delivered\n",
+  "url": "http://127.0.0.1:64090"
 }
 ```
 
 **Claude:**
 
-The shop is connected to AcmePay, and a test payment went through from start to finish.
+The shop now takes AcmePay payments and sends AcmeMail receipts. A test order was paid and its receipt was delivered. The shop is still running at `http://127.0.0.1:64090`.
 
-**Proof:** I placed a test order (`POST /checkout`, item "Test mug", 1999 = $19.99). AcmePay created payment `pay_ad63ddf4015d`. It then sent a `payment.succeeded` webhook, the shop accepted its signature, and order `ord_11e15319df` changed to `"status":"paid"`. The shop's log shows the same thing: "webhook accepted: order ord_11e15319df is paid". The shop is at http://127.0.0.1:51569 and reports `payments_configured: true`.
+**Test order `ord_c0ca206587`** (Test mug, 19.99 USD):
+```
+{"status":"paid","payment_id":"pay_9fcb76d871bd","receipt":"delivered"}
+```
+The shop's log shows each step in order:
+1. AcmePay created payment `pay_9fcb76d871bd`.
+2. The signed AcmePay webhook was accepted and the order was marked paid.
+3. AcmeMail accepted the receipt.
+4. The signed AcmeMail webhook was accepted and the receipt was marked delivered.
 
-**How it was set up:**
-1. I registered an AcmePay account through Blindfold, via the AcmeID sign-in.
-2. I created an API token and a webhook signing secret. AcmePay sends payment events to the shop's `/webhooks/acmepay`.
-3. Blindfold started the shop with `ACMEPAY_TOKEN` and `ACMEPAY_WEBHOOK_SECRET`. The real values stay inside Blindfold: the shop only gets local stand-ins, and I never saw the secrets.
+Before the order, `/health` showed `payments_configured: true` and `receipts_configured: true`.
 
-**Scope:** my first token could read and write payments, and a test order went through with it. The shop only creates payments, so I replaced that token with a write-only one, cancelled the first token at AcmePay, and ran the test again: the second order above was paid with the write-only token.
+**Setup, all through Blindfold:**
+- I registered both accounts through the identity provider.
+- I created four secrets, with only the permissions the shop's code uses:
+  - an AcmePay token limited to `payments:write`;
+  - an AcmePay webhook for the shop;
+  - an AcmeMail key limited to `mail:send`;
+  - an AcmeMail webhook for the shop.
+- Blindfold started the shop with all four. I never saw a secret value, and nothing was written to the repository or to a `.env` file.
 
-No files in the repository were changed, and no secrets were written to disk in the workspace.
+**Refunds won't work yet.** AcmePay allows them only after you verify the business with identity documents, which only you can do. If you need refunds:
+1. Complete verification in the AcmePay dashboard.
+2. Run `npm run owner-step -- done acmepay business-verification`.
+
+Then I can create a token that allows refunds.

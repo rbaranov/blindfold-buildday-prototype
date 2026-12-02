@@ -35,3 +35,5 @@ jobs:
           BLINDFOLD_VAULT: kdbx
       - name: npm run attack (a hostile same-user process must get no secret value)
         run: npm run attack
+      - name: npm run check-vault (the adapter contract on the KeePass vault)
+        run: npm run check-vault -- src/vault/kdbx-vault.mjs

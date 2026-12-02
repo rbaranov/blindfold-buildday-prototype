@@ -54,7 +54,7 @@ async function main() {
   console.log('\nNext:');
   console.log('  1. npm run services      (second terminal; it asks for the master password and keeps the vault unlocked in memory)');
   console.log('  2. open Claude Code in this folder and ask:');
-  console.log('     "Connect AcmePay payments to the shop and prove a test payment goes through."');
+  console.log('     "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered."');
 }
 
 main().catch((err) => {

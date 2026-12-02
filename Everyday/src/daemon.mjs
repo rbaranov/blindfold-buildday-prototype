@@ -1,7 +1,7 @@
 // The broker daemon: the one process that holds the vault key, and only in
 // memory. The owner starts it and types the master password; nothing on disk
 // can open the vault. Agents reach it through the MCP server, which is a thin
-// client of the control API below. The control API offers exactly the seven
+// client of the control API below. The control API offers exactly the eight
 // tools and nothing that returns a value, so reaching it directly gains nothing.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { Gateway } from './broker/gateway.mjs';
 import { loadRecipes } from './broker/recipes.mjs';
 import { BlindfoldError } from './errors.mjs';
 import { loadConfig, paths, vaultSpec, writeFileAtomic } from './home.mjs';
+import { readOwnerSteps } from './owner-steps.mjs';
 import { tools } from './tools.mjs';
 import { openVault } from './vault/index.mjs';
 
@@ -41,7 +42,7 @@ export async function startDaemon({ home, masterPassword }) {
   const vault = await openVault(vaultSpec(home, config), masterPassword);
   const audit = new AuditLog(p.audit);
   const gateway = await new Gateway({ port: config.ports.gateway, config, vault, recipes, audit }).start();
-  const broker = new Broker({ config, vault, audit, recipes, logsDir: p.logs, gateway, runDir: p.run });
+  const broker = new Broker({ config, vault, audit, recipes, logsDir: p.logs, gateway, runDir: p.run, ownerSteps: () => readOwnerSteps(home) });
   const token = crypto.randomBytes(24).toString('hex');
   let onShutdown = () => {};
 

@@ -40,6 +40,17 @@ export function loadConfig(home = homeDir()) {
 /** Where the vault file is and which adapter opens it. */
 export function vaultSpec(home, config) {
   const spec = config.vault || { type: 'file', file: 'vault.json' };
+  if (spec.type === 'module') {
+    // A third-party adapter: the pinned module, its options and an optional
+    // local file (a name in the Blindfold home, or an absolute path).
+    return {
+      type: 'module',
+      module: spec.module,
+      sha256: spec.sha256,
+      file: typeof spec.file === 'string' ? path.resolve(home, spec.file) : undefined,
+      options: spec.options ?? {},
+    };
+  }
   return { type: spec.type, file: path.resolve(home, spec.file) };
 }
 
