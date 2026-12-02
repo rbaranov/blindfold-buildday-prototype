@@ -8,7 +8,7 @@ A running record, one row per working step, written as the step finishes. It fee
 | 15:05 | Probed whether a pure-JavaScript library can create and reopen a KeePass (KDBX) file after `npm install --ignore-scripts` | Throwaway experiment outside the repository | Round trip passed, wrong password rejected; but the library is unmaintained since 2022 and installs with a high-severity audit warning. Decision: own encrypted file, vault interface for the rest | – |
 | 15:30–15:45 | Design discussion with the owner, one question at a time: what proves the claim, where the agent may register, what to build first, what the README admits | Structured interview with a recommended answer for each question | Six decisions recorded; two of the model's proposals were rejected by the owner (see below) | – |
 | 15:46 | Scaffolded the track folder, wrote the spec before code | Git workflow through pull requests | PR #1 merged | 428e70a |
-| 15:52–16:05 | Wrote the vault, the broker, the AcmePay recipe, the process delivery target, the MCP server, the local AcmePay and shop services, and the demo script | Multi-file code generation in one pass (about 1,200 lines) | `npm run demo` passed on the first run: paid order, forged webhook rejected, revoked token refused, leak scan 0 with a planted leak caught | this PR |
+| 15:47–15:54 | Wrote the vault, the broker, the AcmePay recipe, the process delivery target, the MCP server, the local AcmePay and shop services, and the demo script | Multi-file code generation in one pass (about 1,200 lines) | `npm run demo` passed on the first run: paid order, forged webhook rejected, revoked token refused, leak scan 0 with a planted leak caught | this PR |
 
 ## Results Claude Code got wrong and how it was caught
 
