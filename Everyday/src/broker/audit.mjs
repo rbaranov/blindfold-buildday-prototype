@@ -1,4 +1,4 @@
-// Append-only log of everything the agent asked for. It records names,
+// Append-only log of everything Blindfold did for the agent. It records names,
 // references and outcomes, never values.
 import fs from 'node:fs';
 import path from 'node:path';
