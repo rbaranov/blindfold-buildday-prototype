@@ -50,10 +50,11 @@ try {
 
   try {
     const probe = await fetch(`${API}/domains`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-    if (!probe.ok) throw new Error(`HTTP ${probe.status}`);
+    if (!probe.ok) throw new Error(`mail.tm answered HTTP ${probe.status}: the service itself is unavailable right now`);
   } catch (err) {
-    console.log(`\nmail.tm cannot be reached from this machine (${err.message}).`);
-    console.log('This run needs internet access. `npm run demo` shows the same chain on local services without it.');
+    console.log(`\nNot run: ${/^mail\.tm answered/.test(err.message) ? err.message : `mail.tm cannot be reached from this machine (${err.message})`}.`);
+    console.log('This run needs internet access and a service outside this repository; try again in a few minutes.');
+    console.log('A recorded run is in docs/real-service-run.md. `npm run demo` shows the same chain on local services.');
     exitCode = 2;
     throw new DemoFailure('skip');
   }
