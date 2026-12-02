@@ -78,9 +78,10 @@ Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 
 1. `npm run demo` → exit code 0; the output shows "no key file exists", the shop refusing checkout before delivery (503), references in every tool result, `mode:"proxy"`, an order that becomes `paid`, a forged webhook rejected (400) by the shop and by the gateway, a refused delivery that leaves the running shop intact, the real token accepted by the provider before `revoke` and refused after it (401), `Leak scan: 7 values x 8 surfaces ... 0 found`, `planted base64 leak -> caught`, and a final `PASS` line.
 2. `BLINDFOLD_VAULT=kdbx npm run demo` → the same, with "Vault: KeePass (KDBX) file". `BLINDFOLD_VAULT_MODULE=demo/vault-plugins/example-vault.mjs npm run demo` → the same on a third-party vault adapter loaded as a pinned plug-in.
-3. `npm test` → 41 tests pass. `npm run attack` → `PASS: 17 attempts, 0 exposed a secret value`. `npm run check-vault -- src/vault/kdbx-vault.mjs` → ten checks ok.
+3. `npm test` → 43 tests pass. `npm run attack` → `PASS: 17 attempts, 0 exposed a secret value`. `npm run check-vault -- src/vault/kdbx-vault.mjs` → ten checks ok.
 4. Call a tool without a running broker → `broker_not_running` with a hint, not a stack trace; without setup → `not_set_up`.
-5. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
+5. `npm run report` after a session → one page of what was done in the owner's name, from the audit log, without values; with no log it says so and exits with 0.
+6. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
 
 What cannot be checked this way: real providers. Sign-up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas. The mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
 

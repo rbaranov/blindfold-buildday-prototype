@@ -61,7 +61,7 @@ Where Blindfold is weaker: it is one day old, it has two local demo providers an
   - Blindfold's own encrypted file (default): AES-256-GCM, key derived from the master password with scrypt, Node's own crypto.
   - **KeePass (KDBX 4)**: the same secrets in a `.kdbx` file that KeePass clients open with the same master password (checked during the event in OneKeePass on macOS). The title of an entry is the reference, the user name is the service, the password is the value. `BLINDFOLD_VAULT=kdbx npm run demo` runs the whole scenario on it.
   - **Your own password manager, as a plug-in**: a vault adapter is one module with four methods (`get`, `set`, `list`, `delete`). The configuration accepts a third-party adapter, `"vault": { "type": "module", "module": "/path/adapter.mjs", "sha256": "..." }`, pinned by SHA-256 because it runs inside the broker. `npm run setup -- --vault-module path/to/adapter.mjs` creates a vault on it, and `BLINDFOLD_VAULT_MODULE=demo/vault-plugins/example-vault.mjs npm run demo` runs the whole scenario on the example adapter. `npm run check-vault -- path/to/adapter.mjs` holds any adapter to the same contract as the built-in ones (ten checks, among them: no readable value in the stored bytes, and a vault that fails to open is never overwritten) and prints the hash and the configuration to paste. Adapters talk to the password manager in-process, through a library or an HTTP API; adapters that drive a command-line client (`op`, `bw`, the macOS `security` command) are not accepted, because that client's unlocked session is usable by any process of the same user, the agent's shell included. The guide, with a route for 1Password, Bitwarden, HashiCorp Vault and others, is [docs/adding-a-vault.md](docs/adding-a-vault.md); a contributor's Claude Code follows the skill in `.claude/skills/add-vault`.
-- **Revocation** by reference, and an **audit log** of every request and every proxied call, without values.
+- **Revocation** by reference, and an **audit log** of every request and every proxied call, without values. `npm run report` turns the log into one page for the owner: which accounts were registered in their name, which secrets were created with which scopes, what was delivered where, which provider calls the application made with them, what was revoked. It needs no password, because the log holds no value.
 - **Leak scan** with a negative control: every stored value is searched for (raw, base64, hex, URL-encoded) in everything a model could read, in the application's environment and in the whole Blindfold home on disk; a planted leak must be caught.
 - **A project skill and settings for Claude Code**: with them the agent reaches for Blindfold by itself instead of asking the human.
 
@@ -86,7 +86,7 @@ What is not protected is listed under [Limits](#limits).
 
 The product and the demonstration are separate.
 
-- `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`).
+- `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `report.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`, `report`).
 - `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
 - `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, recorded Claude Code session, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
@@ -139,7 +139,7 @@ The demo takes a few seconds and exits with code 0 when every check passed. It i
 9. `Leak scan: 7 values x 8 surfaces ... 0 found` and `a planted base64 leak -> caught`. The surfaces include the application's environment and every file in the Blindfold home.
 10. The last block starts with `PASS`.
 
-The same scenario on the KeePass vault, the unit tests (41, on `node:test`), and the contract check of a vault adapter:
+The same scenario on the KeePass vault, the unit tests (43, on `node:test`), and the contract check of a vault adapter:
 
 ```
 BLINDFOLD_VAULT=kdbx npm run demo
@@ -169,6 +169,7 @@ This is the real proof that the agent does not stop. It needs your own Claude Co
 4. Ask: `Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered.`
 5. Expected: the agent calls `preflight`, then `describe_service`, `register` and `provision` for both services and one `deliver`, then makes a test checkout with `curl` and reports an order in the status `paid` with the receipt `delivered`. It does not ask you for an account, a key or a secret.
 6. Optional: save the transcript and run `npm run scan -- <file>`. It asks for the master password, searches the file for every value in the vault and prints the count.
+7. Optional: `npm run report` prints what the agent did in your name during the session: accounts, secrets with their scopes, deliveries, provider calls, revocations.
 
 A recorded session on the final version, exactly as it ran during the event, is in [docs/claude-code-session.md](docs/claude-code-session.md). The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
 
