@@ -25,6 +25,10 @@ const check = (ok, what) => { if (!ok) throw new DemoFailure(what); };
 const compact = (value) => JSON.stringify(value).replace(/"([a-z_]+)":/g, '$1:');
 
 const vaultType = process.env.BLINDFOLD_VAULT || 'file';
+if (!['file', 'kdbx'].includes(vaultType)) {
+  console.error(`Unknown vault type "${vaultType}" in BLINDFOLD_VAULT.\nUse one of: file, kdbx.`);
+  process.exit(2);
+}
 // BLINDFOLD_VAULT_MODULE=<path to an adapter module> runs the whole scenario on a plug-in vault.
 const vaultModule = process.env.BLINDFOLD_VAULT_MODULE ? path.resolve(process.env.BLINDFOLD_VAULT_MODULE) : null;
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-demo-'));

@@ -29,12 +29,12 @@ I do each of these by hand, outside the session, while the agents wait. The deve
 
 **With Blindfold.** The agent calls an MCP tool instead of waiting for me. Blindfold talks to the provider, keeps the secret in an encrypted vault and lets the application use it through a local gateway. The agent only ever gets references such as `vault://acmepay/api-token`. I am needed once: to create the vault under a master password, connect my identity and list the services the agent may register with.
 
-| | Today (replayed by the demo from a fixed script) | With Blindfold (measured by the demo) |
+| | Today (replayed by the demo from a fixed script) | With Blindfold (the demo's scripted MCP client) |
 |---|---|---|
 | Times the agent stops to wait for a human in the main scenario | 4 | 0 |
 | Places where the model can read a secret value | 2, if the human takes the shortcut (transcript, `.env`) | 0 |
 
-Both columns are printed by `npm run demo`. The "today" column is a scripted replay of the four requests above, not a measurement; the token pasted in it is put through the same leak scanner as the Blindfold run.
+Both columns are printed by `npm run demo`. The "today" column is a scripted replay of the four requests above, not a measurement; the token pasted in it is put through the same leak scanner as the Blindfold run. The Blindfold column comes from a scripted client too, and a script cannot decide to ask a question; the unscripted evidence for the zero is the recorded Claude Code session in [docs/claude-code-session.md](docs/claude-code-session.md).
 
 ## How it differs from existing tools
 
@@ -133,7 +133,7 @@ The demo takes a few seconds and exits with code 0 when every check passed. It i
 1. `broker started: the vault key lives in its memory only, no key file exists`.
 2. `shop without secrets: POST /checkout -> 503` → the shop cannot take payments yet.
 3. `Today's way (simulated)` → 4 stops; and if the human pastes the token, it is found in 2 places the model can read.
-4. `With Blindfold` → `preflight` says up front what Blindfold does itself and the one thing only the owner can unblock; `register` answers `registered` through AcmeID for both services; every tool result contains references like `vault://acmepay/api-token`, never a value; one `deliver` carries four variables and answers `mode:"proxy"`.
+4. `With Blindfold` → `preflight` says up front what Blindfold does itself and the one thing only the owner can unblock (the refunds scope, which this task does not need, so the agent does not stop for it); `register` answers `registered` through AcmeID for both services; every tool result contains references like `vault://acmepay/api-token`, never a value; one `deliver` carries four variables and answers `mode:"proxy"`.
 5. `order "paid"` and `receipt "delivered"` → the payment and the receipt e-mail went to the two providers with the real credentials and both signed webhooks came back, although the shop holds stand-ins. Forged webhooks are rejected with 400 by the shop and by the gateway.
 6. `scope_not_allowed`, `not_deliverable`, `needs_owner` → the agent cannot mint a wider token, take the account key out, or get a scope that waits for a human-only step; `the three refused requests changed nothing` → the running shop still takes a payment.
 7. `a local process asking the providers for the owner's account or identity -> 409` → the demo services do not hand out the owner's account to an unauthenticated caller.
@@ -173,7 +173,7 @@ This is the real proof that the agent does not stop. It needs your own Claude Co
 6. Optional: save the transcript and run `npm run scan -- <file>`. It asks for the master password, searches the file for every value in the vault and prints the count.
 7. Optional: `npm run report` prints what the agent did in your name during the session: accounts, secrets with their scopes, deliveries, provider calls, revocations.
 
-A recorded session on the final version, exactly as it ran during the event, is in [docs/claude-code-session.md](docs/claude-code-session.md). The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
+A session recorded at 17:19 during the event (the version committed as 82e99c7), exactly as it ran, is in [docs/claude-code-session.md](docs/claude-code-session.md). The same task was run again on the last version at 18:08 with the same outcome (22 turns, 36 seconds, 0 of 7 vault values in the transcript); that second transcript is not in the repository. The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
 
 Blindfold never deletes `~/.blindfold`; remove the folder yourself when you are done.
 
