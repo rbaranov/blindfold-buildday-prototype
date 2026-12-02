@@ -3,6 +3,7 @@
 // delivery target, and returns a reference. No method returns a value.
 import { BlindfoldError } from '../errors.mjs';
 import { redact } from '../leakscan.mjs';
+import { isStepDone } from '../owner-steps.mjs';
 import * as processTarget from './targets/process.mjs';
 
 const REF = /^vault:\/\/([a-z0-9-]+)\/([a-z0-9-]+)$/;
@@ -17,7 +18,8 @@ function requireString(value, what) {
 }
 
 export class Broker {
-  constructor({ config, vault, audit, recipes, logsDir, gateway = null, runDir = null }) {
+  constructor({ config, vault, audit, recipes, logsDir, gateway = null, runDir = null, ownerSteps = () => ({}) }) {
+    this.ownerSteps = ownerSteps;
     this.gateway = gateway;
     this.runDir = runDir;
     this.config = config;
@@ -85,6 +87,28 @@ export class Broker {
     return out;
   }
 
+  /** Human-only steps of a recipe that the owner has not marked as done. */
+  async #pendingSteps(recipe) {
+    const record = await this.ownerSteps();
+    return (recipe.humanSteps || []).filter((step) => !isStepDone(record, recipe.service, step.id));
+  }
+
+  /**
+   * Scopes that wait for a human step are refused before the provider is
+   * called. When the agent named no scopes, the default leaves them out.
+   */
+  async #gateScopes(recipe, asked, explicit) {
+    const pending = await this.#pendingSteps(recipe);
+    const stepFor = (scope) => pending.find((step) => (step.requiredForScopes || []).includes(scope));
+    const free = asked.filter((scope) => !stepFor(scope));
+    if (free.length === asked.length || (!explicit && free.length)) return free;
+    const steps = [...new Set(asked.map(stepFor).filter(Boolean))];
+    const gated = asked.filter((scope) => stepFor(scope));
+    throw new BlindfoldError('needs_owner',
+      `Scope ${gated.join(', ')} at "${recipe.service}" waits for a step only the owner can do: ${steps.map((step) => `${step.title} (${step.id})`).join('; ')}. The command in the hint is for the owner: do not run it yourself.`,
+      steps.map((step) => step.how).filter(Boolean).join(' ') || 'Ask the owner to complete the step and mark it as done with `npm run owner-step`.');
+  }
+
   #done(tool, args, result) {
     this.audit?.record(tool, args, {
       ok: true, ...(result.ref ? { ref: result.ref } : {}), ...(result.status ? { status: result.status } : {}), ...(result.terms ? { terms: result.terms } : {}),
@@ -107,6 +131,112 @@ export class Broker {
       }])),
       targets: Object.fromEntries(Object.entries(this.config.targets || {}).map(([name, t]) => [name, { accepts_env: t.acceptsEnv }])),
     };
+  }
+
+  /**
+   * What a task will need from the owner, asked once at the start. For each
+   * service: what Blindfold does by itself now, and what only the owner can do.
+   * Never throws for an unknown service, so one call covers the whole task.
+   */
+  async preflight({ services } = {}) {
+    const configured = Object.keys(this.recipes).filter((s) => Object.hasOwn(this.config.services || {}, s));
+    if (services !== undefined && (!Array.isArray(services) || services.length === 0 || services.length > 50
+      || services.some((s) => typeof s !== 'string' || !s.trim() || s.length > 100))) {
+      throw new BlindfoldError('bad_input', '"services" must be a non-empty list of service names.',
+        `Omit "services" to check every configured service: ${configured.join(', ') || 'none'}.`);
+    }
+    const names = services === undefined ? configured : [...new Set(services.map((s) => s.trim()))];
+    const record = await this.ownerSteps();
+    const identity = this.config.identity?.ref ? await this.vault.get(this.config.identity.ref) : null;
+    const webhookTargets = Object.entries(this.config.targets || {}).filter(([, t]) => t.webhookPath).map(([name]) => name);
+    const out = [];
+    for (const name of names) {
+      if (!Object.hasOwn(this.recipes, name) || !Object.hasOwn(this.config.services || {}, name)) {
+        out.push({
+          service: name, unknown: true, can_do_now: [],
+          needs_owner: [{
+            id: 'no-recipe',
+            title: `Add a Blindfold recipe for "${name}"`,
+            why: 'Blindfold has no recipe for this service, so it can neither register there nor create a secret',
+            how: `Add a recipe module for "${name}" under "recipes" and "services" in the Blindfold configuration and restart the broker. Configured services: ${configured.join(', ') || 'none'}.`,
+            blocks: `everything at ${name}`,
+          }],
+        });
+        continue;
+      }
+      const recipe = this.recipes[name];
+      const canDoNow = [];
+      const needsOwner = [];
+      const account = await this.vault.get(refOf(name, 'account'));
+      if (account && !account.revokedAt) {
+        canDoNow.push('already registered');
+      } else {
+        const blocks = `everything at ${name}: registration and every secret kind`;
+        if (!(this.config.policy?.register || []).includes(name)) {
+          needsOwner.push({
+            id: 'allow-registration',
+            title: `Allow the agent to register with "${name}"`,
+            why: 'There is no account yet, and the owner decides which services the agent may sign up with; this one is not on the list',
+            how: `Add "${name}" to policy.register in the Blindfold configuration and restart the broker.`,
+            blocks,
+          });
+        }
+        if (!recipe.register) {
+          needsOwner.push({
+            id: 'create-account',
+            title: `Create the "${name}" account`,
+            why: 'There is no account yet, and the recipe for this service cannot register one by itself',
+            how: 'Create the account once with `npm run setup`.',
+            blocks,
+          });
+        } else if (!identity?.value) {
+          needsOwner.push({
+            id: 'connect-identity',
+            title: 'Connect an owner identity',
+            why: 'There is no account yet, and Blindfold signs up through the owner\'s identity provider; no identity is connected',
+            how: 'Connect an identity once with `npm run setup`.',
+            blocks,
+          });
+        }
+        if (needsOwner.length === 0) canDoNow.push('register (through the identity provider)');
+      }
+      const reachable = needsOwner.length === 0;
+      const pending = (recipe.humanSteps || []).filter((step) => !isStepDone(record, name, step.id));
+      const gated = (scope) => pending.some((step) => (step.requiredForScopes || []).includes(scope));
+      for (const [kind, spec] of Object.entries(recipe.kinds)) {
+        if (spec.needs === 'target' && webhookTargets.length === 0) {
+          needsOwner.push({
+            id: `declare-target-for-${kind}`,
+            title: `Declare a delivery target that can receive "${kind}" events`,
+            why: 'This secret kind is created for a delivery target with a webhook path, and the owner has declared none',
+            how: 'Add a target with "webhookPath" under "targets" in the Blindfold configuration and restart the broker.',
+            blocks: `${kind} at ${name}`,
+          });
+        } else if (reachable && spec.maxScopes) {
+          const free = spec.maxScopes.filter((scope) => !gated(scope));
+          if (free.length) canDoNow.push(`provision ${kind} with scopes ${free.join(', ')}`);
+        } else if (reachable) {
+          canDoNow.push(spec.needs === 'target' ? `provision ${kind} for target ${webhookTargets.join(' or ')}` : `provision ${kind}`);
+        }
+      }
+      for (const step of pending) {
+        const blocked = Object.entries(recipe.kinds).flatMap(([kind, spec]) => {
+          const scopes = (spec.maxScopes || []).filter((scope) => (step.requiredForScopes || []).includes(scope));
+          return scopes.length ? [`${kind} with scope ${scopes.join(', ')}`] : [];
+        });
+        needsOwner.push({
+          id: String(step.id), title: String(step.title || step.id), why: String(step.why || ''), how: String(step.how || ''),
+          blocks: blocked.join('; ') || 'nothing the recipe lists',
+        });
+      }
+      out.push({ service: name, title: recipe.title, can_do_now: canDoNow, needs_owner: needsOwner });
+    }
+    const count = out.reduce((n, s) => n + s.needs_owner.length, 0);
+    return this.#done('preflight', { services: names }, {
+      summary: count ? `ask the owner once, now (${count} ${count === 1 ? 'item' : 'items'})` : 'ready',
+      needs_owner_count: count,
+      services: out,
+    });
   }
 
   async register({ service }) {
@@ -170,6 +300,8 @@ export class Broker {
           `Allowed scopes: ${spec.maxScopes.join(', ')}.`);
       }
       params.scopes = asked;
+      // A scope behind a human-only step stops here, with the owner's instructions as the hint.
+      params.scopes = await this.#gateScopes(recipe, asked, scopes !== undefined);
     }
     if (spec.needs === 'target') {
       const t = this.#target(target);

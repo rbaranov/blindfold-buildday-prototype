@@ -1,8 +1,17 @@
-// The seven tools an agent sees. Shared by the MCP server (which lists them)
+// The eight tools an agent sees. Shared by the MCP server (which lists them)
 // and the broker daemon (which runs them). No tool returns a secret value.
 const str = (description) => ({ type: 'string', description });
 
 export const tools = [
+  {
+    name: 'preflight',
+    description: 'Call this first, at the start of a task, with every service the task will need. It says what Blindfold will do by itself right now and what only the owner can do (identity verification, a captcha, a payment card, a policy change). If anything needs the owner, ask the owner once, at the start, with that whole list, then go on with everything that does not depend on it. Returns no secret value.',
+    inputSchema: {
+      type: 'object',
+      properties: { services: { type: 'array', items: { type: 'string' }, description: 'Service names the task will need, for example ["acmepay"]. Omit to check every configured service.' } },
+    },
+    run: (b, a) => b.preflight(a),
+  },
   {
     name: 'describe_service',
     description: 'What a service offers through Blindfold: registration, secret kinds, allowed scopes, and the delivery targets the owner declared. Call this first.',

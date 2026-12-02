@@ -42,8 +42,8 @@ export default {
   registration: 'Sign-up through the identity provider (OpenID Connect). Allowed only if the owner listed this service.',
   kinds: {
     api_token: {
-      description: 'API token for creating and reading payments.',
-      maxScopes: ['payments:read', 'payments:write'],
+      description: 'API token for creating and reading payments, and for refunds once the business is verified.',
+      maxScopes: ['payments:read', 'payments:write', 'refunds:write'],
       defaultName: 'api-token',
       // How the gateway puts the real credential on an outbound request.
       role: 'credential',
@@ -71,6 +71,17 @@ export default {
       },
     },
   },
+
+  // Steps only a person can do. Blindfold does not do them and does not get
+  // around them: `preflight` reports them at the start of a task, and the
+  // owner marks each as done with `npm run owner-step`.
+  humanSteps: [{
+    id: 'business-verification',
+    title: 'Verify the business with AcmePay (identity documents)',
+    why: 'AcmePay requires a verified business before refunds; only a person can pass identity verification',
+    requiredForScopes: ['refunds:write'],
+    how: 'Open the AcmePay dashboard, complete verification, then run: npm run owner-step -- done acmepay business-verification',
+  }],
 
   /**
    * Sign up through the identity provider, the way a person clicks
@@ -113,6 +124,11 @@ export default {
   async provision(kind, params, ctx) {
     if (kind === 'api_token') {
       const r = await call(ctx, 'POST', '/v1/api-keys', { token: ctx.accountKey, body: { scopes: params.scopes } });
+      if (r.status === 403 && r.json?.error === 'verification_required') {
+        // The step is marked as done in the owner's record, but the provider disagrees.
+        throw new BlindfoldError('needs_owner', 'AcmePay answers that the business is not verified yet, so it will not grant this scope.',
+          this.humanSteps[0].how);
+      }
       if (r.status !== 201) throw fail('create an API token', r);
       return { value: r.json.token, providerId: r.json.id, scopes: r.json.scopes };
     }
