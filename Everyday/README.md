@@ -2,7 +2,7 @@
 
 Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
-**Blindfold: secure passwords & secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
+**Blindfold: a secure password and secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
 
 Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `Everyday` folder:
 
