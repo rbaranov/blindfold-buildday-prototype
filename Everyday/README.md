@@ -92,10 +92,11 @@ The product and the demonstration are separate.
 - `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
 - `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, recorded Claude Code session, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
+- `demo-video/`: the demo video file.
 
 ## Demo
 
-Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://drive.google.com/file/d/1T3fnNHO043kKn4KYFPLJ813D4OASU-QM/view?usp=sharing). It opens without signing in.
+Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://drive.google.com/file/d/1T3fnNHO043kKn4KYFPLJ813D4OASU-QM/view?usp=sharing). It opens without signing in. The same file is in this repository: [demo-video/blindfold-demo.mp4](demo-video/blindfold-demo.mp4).
 
 ## Technologies and third-party components
 
