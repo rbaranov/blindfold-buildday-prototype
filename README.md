@@ -11,7 +11,7 @@ Team repository for Claude Code Build Day Astana, 2 December 2026. Each project 
 
 **The problem.** My Claude Code agents write, test and release software on their own. Then they stop and wait for me: "sign up for this service", "create an API key", "create the webhook", "put the token on the server". I do each step by hand while the agents wait.
 
-**With Blindfold** the agent does these steps itself, through MCP: it signs up for the service, creates the token and the webhook and connects them to the application. It never sees a secret value, and neither does the application, which holds local stand-ins behind a gateway. I am needed once: to create the vault and to list the services the agent may register with.
+**With Blindfold** the agent does these steps itself, through MCP: it signs up for the service, creates the token and the webhook and connects them to the application. It never sees a secret value, and neither does the application, which holds local stand-ins behind a gateway. I am needed once: to create the vault, connect my identity and list the services the agent may register with.
 
 Check it in a minute, with no accounts and no network:
 
@@ -22,7 +22,7 @@ npm run demo
 ```
 
 - `npm run attack`: a hostile process of the same user tries 17 ways to get a secret; 0 exposed.
-- `npm run demo:real`: the same chain against a real service on the internet (ntfy.sh); needs a connection.
+- `npm run demo:real`: the same steps (sign-up, token, delivery, use, revoke) against a real service on the internet (ntfy.sh); needs a connection.
 - The demo video, the design and how Claude Code built the project: [Everyday/README.md](Everyday/README.md).
 
 ## Repository layout

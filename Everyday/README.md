@@ -4,9 +4,9 @@ Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
 **Blindfold: a secure password and secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
 
-The main demonstration runs against three local services that speak the real protocols (an OpenID Connect identity provider, a payment provider, an e-mail provider), so it needs no network and no account. `npm run demo:real` runs the chain against a real service on the internet that nobody here controls, ntfy.sh: Blindfold creates an account there, an application sends a notification through the gateway, and `revoke` ends its token at the provider.
+The main demonstration runs against three local services that speak the real protocols (an OpenID Connect identity provider, a payment provider, an e-mail provider), so it needs no network and no account. `npm run demo:real` runs the same steps (sign-up, token, delivery, use, revoke) against a real service on the internet that nobody here controls, ntfy.sh: Blindfold creates an account there, an application sends a notification through the gateway, and `revoke` ends its token at the provider.
 
-Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `Everyday` folder:
+Check it in a minute (Node.js 20 or newer, no accounts; only the last command needs a network), from the `Everyday` folder:
 
 ```
 npm install
@@ -57,7 +57,7 @@ Where Blindfold is weaker: it is one day old, besides its local demo services it
 - **MCP server** with eight tools: `preflight`, `describe_service`, `register`, `provision`, `list_secrets`, `deliver`, `target_status`, `revoke`. No tool returns a secret value.
 - **Registration by the agent**: `register` signs up with a service the way a person clicks "Continue with ...": the OpenID Connect authorization code flow with PKCE against an identity provider, using the owner's identity from the vault. It works only for services on the owner's list; the accepted terms version is written to the audit log.
 - **One stop at the start instead of several in the middle**: some steps only a person can do (identity verification, a captcha, a payment card). The agent calls `preflight` first, with every service the task needs, and gets one list: what Blindfold will do by itself, and what needs the owner, with the exact instruction. A scope behind such a step is refused with `needs_owner` until the owner has done it and recorded it with `npm run owner-step -- done <service> <step>`; if the record says done but the provider disagrees, the provider's refusal is passed on as `needs_owner` too (checked by hand against a running broker: refused, refused by the provider, granted after verification). Blindfold does not bypass captchas or verification; it moves the stop to the start and makes it one.
-- **Two services, shaped differently**: AcmePay (payments: bearer tokens with scopes, webhooks signed with HMAC-SHA256 over a timestamp and the body) and AcmeMail (transactional e-mail: the key travels in its own header `x-acmemail-key`, webhooks are signed with HMAC-SHA512 in base64, no timestamp). The second one took one recipe file (`demo/recipes/acmemail.mjs`) and configuration; the agent uses the same tools in the same order.
+- **Two local services, shaped differently**: AcmePay (payments: bearer tokens with scopes, webhooks signed with HMAC-SHA256 over a timestamp and the body) and AcmeMail (transactional e-mail: the key travels in its own header `x-acmemail-key`, webhooks are signed with HMAC-SHA512 in base64, no timestamp). The second one took one recipe file (`demo/recipes/acmemail.mjs`) and configuration; the agent uses the same tools in the same order.
 - **Real services**: `demo/recipes/ntfy.mjs` is a recipe for ntfy.sh, a notification service on the internet with accounts and access tokens. `register` creates an account with a generated user name and password (the password goes to the vault and nowhere else), `provision` mints an access token, the application publishes a notification through the gateway with a stand-in, the gateway removes the real token from the provider's answer (ntfy.sh lists it there), and `revoke` ends exactly that token at the provider. `npm run demo:real` runs it. A second recipe, `demo/recipes/mailtm.mjs` for the disposable-mailbox service mail.tm, works the same way (`npm run demo:real:mailtm`). Each took one recipe file and configuration; the broker got two lines for both.
 - **Scoped tokens and webhooks**: a service recipe caps the scopes the agent may ask for; a wider request is refused.
 - **Use without possession**: `deliver` starts the application with local stand-ins. Outbound calls go through the Blindfold gateway, which swaps in the real token; provider webhooks arrive at the gateway, which verifies the real signature and signs again with the stand-in. The application code is unchanged, and the real values never leave the broker.
@@ -92,7 +92,7 @@ The product and the demonstration are separate.
 
 - `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `report.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`, `report`).
 - `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the service recipes, loaded by the broker as plug-ins: two local services, ntfy.sh and mail.tm), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `real.mjs` and `real-mailtm.mjs` (`npm run demo:real` and `demo:real:mailtm`, with the small applications in `services/notifier` and `services/mailcheck`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
-- `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, two recorded Claude Code sessions, the guide for adding a vault.
+- `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, two recorded Claude Code sessions, the recorded runs against real services, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
 - `demo-video/`: the demo video file.
 
@@ -115,7 +115,7 @@ No native modules: `npm install --ignore-scripts` is enough, and `npm audit` rep
 
 The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults and on the plug-in adapter, `npm run attack`, `npm run check-vault`) are a GitHub Actions workflow with Node 20 and 24: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). What actually ran: the last run with all six jobs green (Linux, macOS, Windows) is pull request #12, commit 0971019; on the next merge (066fd85, the plug-in vault run) the Linux and Windows jobs were green. After that GitHub stopped starting runners for the hackathon organisation ("spending limit needs to be increased"): first macOS, then every system, so later runs show as failed without having run a single step. Every merge since was checked with the same commands in a clean clone on the build machine (macOS). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
 
-All code in this repository was written during the competitive part, 14:00 to 19:00 on 2 December 2026.
+All code in this repository was written during the event on 2 December 2026, from 14:00 on. Almost all of it was in `main` by 19:00; the run against ntfy.sh and the last wording fixes were merged between 19:00 and the submission deadline at 19:30 (the commit history shows which).
 
 ## Install and run
 
@@ -125,7 +125,7 @@ Requirements: Node.js 20 or newer. Run the commands in the `Everyday` folder.
 npm install
 ```
 
-No personal accounts, subscriptions, keys, Docker or network access are needed. Everything runs on `127.0.0.1` and in a temporary folder.
+No personal accounts, subscriptions, keys, Docker or network access are needed. Everything runs on `127.0.0.1` and in a temporary folder. The one exception is the optional `npm run demo:real` further down, which needs internet access.
 
 ## Check the main scenario
 
@@ -190,7 +190,7 @@ This is the real proof that the agent does not stop. It needs your own Claude Co
 6. Optional: save the transcript and run `npm run scan -- <file>`. It asks for the master password, searches the file for every value in the vault and prints the count.
 7. Optional: `npm run report` prints what the agent did in your name during the session: accounts, secrets with their scopes, deliveries, provider calls, revocations.
 
-A session recorded at 17:19 during the event (the version committed as 82e99c7), exactly as it ran, is in [docs/claude-code-session.md](docs/claude-code-session.md). The same task was run again at 18:08 on commit 8e20efb with the same outcome (22 turns, 36 seconds, 0 of 7 vault values in the transcript): [docs/claude-code-session-rerun.md](docs/claude-code-session-rerun.md). The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
+A session recorded at 17:19 during the event (the version committed as 82e99c7), exactly as it ran, is in [docs/claude-code-session.md](docs/claude-code-session.md). The same task was run again at 18:08 on commit 8e20efb with the same outcome (22 turns, 36 seconds, 0 of 7 vault values in the transcript): [docs/claude-code-session-rerun.md](docs/claude-code-session-rerun.md). The task was "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." Result of the first run: 22 turns, 38 seconds, 0 questions to the human, leak scan of the raw transcript 0 of 7 values found. The agent called `preflight` first, saw that the one human-only step did not concern this task, picked the narrowest scopes by itself and finished.
 
 Blindfold never deletes `~/.blindfold`; remove the folder yourself when you are done.
 
@@ -200,7 +200,7 @@ Bad input that is handled: unknown service, kind, target or reference; a scope t
 
 Claude Code wrote the whole project in one working session: the expected result, the spec, the code, the tests and this README. The first working version (about 1,200 lines in 20 files) was written in one pass in seven minutes and passed its own demo and a fresh-clone check on the first run. The design is in [docs/spec.md](docs/spec.md), the running record with times and commits in [docs/claude-code-log.md](docs/claude-code-log.md).
 
-What carried the work: one long autonomous run with the whole design in context; four parallel subagents, each in its own git worktree with its own list of files (the attack script, the second service, the human-only steps and the vault plug-ins were written at the same time, in about ten minutes each, and merged without a conflict); MCP (the product is an MCP server, and the demo is an MCP client); a project skill and permission rules; headless mode (`claude -p` with a JSON stream) to run and record the real session; web search to compare with existing tools; a second-opinion review of its own plan before coding; a separate Claude Code session for the demo video.
+What carried the work: one long autonomous run with the whole design in context; four parallel subagents, each in its own git worktree with its own list of files (the attack script, the second service, the human-only steps and the vault plug-ins were written at the same time, in about ten minutes each, and merged without a conflict); MCP (the product is an MCP server, and the demo is an MCP client); a project skill and permission rules; headless mode (`claude -p` with a JSON stream) to run and record the real session; web search to compare with existing tools; a second-opinion review of its own plan before coding; a separate Claude Code session for the demo video. In the last hour two independent subagents, given only the repository address and the judging criteria, each judged a fresh clone (67 and 63 of 85 without the video). Their concrete defects were fixed the same hour, and their largest objection, that every provider was local, led to the runs against real services.
 
 Three examples of where it helped and what had to be corrected:
 
