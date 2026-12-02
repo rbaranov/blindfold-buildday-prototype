@@ -31,7 +31,10 @@ export function freePort() {
 export async function createHome({ home, masterPassword, vaultType = 'file' }) {
   const p = paths(home);
   fs.mkdirSync(p.home, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(p.data, { recursive: true });
+  // The demo providers are "somebody else's servers": their databases and logs
+  // live in their own folder, not in the Blindfold home.
+  const providersDir = `${path.resolve(home)}-demo-providers`;
+  fs.mkdirSync(providersDir, { recursive: true, mode: 0o700 });
   const ports = {};
   for (const name of ['acmepay', 'acmeid', 'shop', 'gateway']) ports[name] = await freePort();
   const recipeFile = path.join(projectDir, 'demo', 'recipes', 'acmepay.mjs');
@@ -70,6 +73,7 @@ export async function createHome({ home, masterPassword, vaultType = 'file' }) {
       },
     },
     ports,
+    demo: { providersDir },
   };
   writeFileAtomic(p.config, JSON.stringify(config, null, 2));
   await createVault(vaultSpec(home, config), masterPassword);
@@ -112,25 +116,25 @@ export async function stopChild(child) {
 /** Start the local provider services (AcmeID, AcmePay) for a Blindfold home. Returns a stop function. */
 export async function startServices(home, { quiet = true } = {}) {
   const config = loadConfig(home);
-  const p = paths(home);
+  const dir = config.demo.providersDir;
   const children = [];
   const stop = async () => { for (const c of children) await stopChild(c); };
   const acmepayUrl = config.services.acmepay.baseUrl;
   const acmeidUrl = config.identity.issuer;
   children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmeid', 'server.mjs'), {
     PORT: String(config.ports.acmeid),
-    ACMEID_DATA: path.join(p.data, 'acmeid.json'),
+    ACMEID_DATA: path.join(dir, 'acmeid.json'),
     ACMEID_CLIENTS: JSON.stringify([{ client_id: 'acmepay', redirect_uri: `${acmepayUrl}/signup/callback` }]),
-  }, quiet ? path.join(p.logs, 'acmeid.log') : null));
+  }, quiet ? path.join(dir, 'acmeid.log') : null));
   children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmepay', 'server.mjs'), {
     PORT: String(config.ports.acmepay),
     ACMEID_URL: acmeidUrl,
-    ACMEPAY_DATA: path.join(p.data, 'acmepay.json'),
-  }, quiet ? path.join(p.logs, 'acmepay.log') : null));
+    ACMEPAY_DATA: path.join(dir, 'acmepay.json'),
+  }, quiet ? path.join(dir, 'acmepay.log') : null));
   for (const [name, url] of [['AcmeID', acmeidUrl], ['AcmePay', acmepayUrl]]) {
     if (!(await waitHealthy(`${url}/health`))) {
       await stop();
-      throw new Error(`${name} did not start at ${url}. Is the port taken?${quiet ? ` See the logs in ${p.logs}.` : ''}`);
+      throw new Error(`${name} did not start at ${url}. Is the port taken?${quiet ? ` See the logs in ${dir}.` : ''}`);
     }
   }
   return { config, stop, children };

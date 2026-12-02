@@ -75,9 +75,9 @@ Deliberately left out: real providers and browser-driven sign-up, a generic "run
 
 Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 
-1. `npm run demo` → exit code 0; the output shows "no key file exists", the shop refusing checkout before delivery (503), references in every tool result, `mode:"proxy"`, an order that becomes `paid`, a forged webhook rejected (400) by the shop and by the gateway, a payment refused after `revoke` (401), `Leak scan: 4 values x 8 surfaces ... 0 found`, `planted base64 leak -> caught`, and a final `PASS` line.
+1. `npm run demo` → exit code 0; the output shows "no key file exists", the shop refusing checkout before delivery (503), references in every tool result, `mode:"proxy"`, an order that becomes `paid`, a forged webhook rejected (400) by the shop and by the gateway, a refused delivery that leaves the running shop intact, the real token accepted by the provider before `revoke` and refused after it (401), `Leak scan: 4 values x 8 surfaces ... 0 found`, `planted base64 leak -> caught`, and a final `PASS` line.
 2. `BLINDFOLD_VAULT=kdbx npm run demo` → the same, with "Vault: KeePass (KDBX) file".
-3. `npm test` → 26 tests pass.
+3. `npm test` → 27 tests pass.
 4. Call a tool without a running broker → `broker_not_running` with a hint, not a stack trace; without setup → `not_set_up`.
 5. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
 

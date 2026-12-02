@@ -108,12 +108,13 @@ The demo takes a few seconds and exits with code 0 when every check passed. It i
 3. `Today's way (simulated)` → 4 stops; and if the human pastes the token, it is found in 2 places the model can read.
 4. `With Blindfold` → `register` answers `registered` through AcmeID; every tool result contains references like `vault://acmepay/api-token`, never a value; `deliver` answers `mode:"proxy"`.
 5. `order "paid"` → the payment went to the provider with the real token and the signed webhook came back, although the shop holds stand-ins. A forged webhook is rejected with 400 both by the shop and by the gateway.
-6. `scope_not_allowed`, `not_deliverable` → the agent cannot mint a wider token or take the account key out.
-7. `checkout after revocation -> 401`.
-8. `Leak scan: 4 values x 8 surfaces ... 0 found` and `a planted base64 leak -> caught`. The surfaces include the application's environment and the whole Blindfold home on disk.
-9. The last block starts with `PASS`.
+6. `scope_not_allowed`, `not_deliverable` → the agent cannot mint a wider token or take the account key out; `the two refused requests changed nothing` → the running shop still takes a payment.
+7. `a local process asking the providers for the owner's account or identity -> 409` → the demo services do not hand out the owner's account to an unauthenticated caller.
+8. `owner-side check at the provider with the real token: accepted before revoke, 401 invalid_token after` → revocation is real at the provider, not only inside Blindfold; `checkout through the shop after revocation -> 401`.
+9. `Leak scan: 4 values x 8 surfaces ... 0 found` and `a planted base64 leak -> caught`. The surfaces include the application's environment and every file in the Blindfold home.
+10. The last block starts with `PASS`.
 
-The same scenario on the KeePass vault, and the unit tests (26, on `node:test`):
+The same scenario on the KeePass vault, and the unit tests (27, on `node:test`):
 
 ```
 BLINDFOLD_VAULT=kdbx npm run demo
@@ -148,7 +149,7 @@ What carried the work: one long autonomous run with the whole design in context;
 Three examples of where it helped and what had to be corrected:
 
 1. **It narrowed the product to what was easy, and its own plan contradicted itself.** The first design had the human paste one account key per service. The owner rejected it: the whole point is that development does not stop, so registration by the agent became part of the scenario (OpenID Connect, bounded by an allow-list). A second-opinion review of the plan also found that the demo relied on `revoke` while the scope had cut it, and that the webhook would have been registered for a port the shop did not have yet. All three were fixed before the first line of code.
-2. **It documented a weakness instead of removing it.** The first version worked and passed its leak scan, but it kept a session key in a file and put the real token into the application's environment, and listed both under "Limits". The owner's answer was "security above all". Claude Code then redesigned the core in about 25 minutes: the key moved into the memory of a separate broker process, and the application got stand-ins behind a gateway. It verified the result by extending its own leak scan to the application's environment and to the whole Blindfold home, and by re-running the real session.
+2. **It documented a weakness instead of removing it.** The first version worked and passed its leak scan, but it kept a session key in a file and put the real token into the application's environment, and listed both under "Limits". The owner's answer was "security above all". Claude Code then redesigned the core in about fifteen minutes: the key moved into the memory of a separate broker process, and the application got stand-ins behind a gateway. It verified the result by extending its own leak scan to the application's environment and to the whole Blindfold home, and by re-running the real session. *Corrected once more:* a second-opinion review of the merged code found that the demo's "payment refused after revoke" check passed for the wrong reason. An earlier, deliberately refused `deliver` had already wiped the shop's stand-ins, so the 401 would have appeared without any revocation. The broker now validates a whole request before it changes anything, and the demo proves revocation at the provider itself with the real token, owner-side.
 3. **The first real session stopped on a permission prompt.** Claude Code ran itself headless against the finished server. The run ended in 25 seconds with "the session refused both Blindfold tools": in an untrusted workspace the project's allow rules are ignored. That is exactly the kind of stop the product exists to remove. *Corrected:* the recorded run passes the allowed tools explicitly, and this README tells reviewers to accept the trust dialog. The next run finished the task with no question to the human; Claude Code then scanned its own transcript for the four vault values and found none.
 
 ## Limits
@@ -156,7 +157,8 @@ Three examples of where it helped and what had to be corrected:
 - **The services in the demo are local.** AcmeID and AcmePay speak the real protocols (OpenID Connect with PKCE, bearer tokens with scopes, HMAC-signed webhooks), but they are not Google or Stripe. Signing up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas.
 - **Process memory.** A process of the same OS user that can attach a debugger to the broker can read the key from its memory. For full isolation run the broker under another OS user or on another machine: the MCP server reaches it over a TCP port, so nothing else changes.
 - **A stand-in is usable while the target runs.** Code in the application can call the provider through the gateway within the token's scopes; that is the capability the application was given. Every proxied call is in the audit log, and `revoke` ends it. The stand-in is worthless anywhere else.
-- **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not.
+- **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not. The hash lives in the owner's configuration, which a process of the same OS user can edit: the pin catches a changed recipe, it does not stop someone who can also rewrite the configuration.
+- **The demo providers run on the same machine.** Their own databases and logs are in `<Blindfold home>-demo-providers`, outside the Blindfold home. AcmePay keeps webhook signing secrets there in clear text, as a provider must in order to sign; with a real provider that storage is on its servers.
 - **`direct` delivery mode** exists for targets that cannot be put behind the gateway; it gives the process the real values. The demo does not use it.
 - **KeePass clients.** The KDBX file is created and read back by the `kdbxweb` library; opening it in KeePassXC was not checked during the event.
 - **The leak scan** matches whole values in four encodings. It does not detect partial or otherwise transformed values.

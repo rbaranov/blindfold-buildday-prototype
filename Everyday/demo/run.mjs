@@ -174,10 +174,23 @@ try {
   const secrets = await revealAll(home, masterPassword); // owner side, before revocation clears the value
   await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payouts:write'], name: 'wide-token' }, { expectError: true });
   await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: 'vault://acmepay/account' } }, { expectError: true });
+  const still = await post(`${shopUrl}/checkout`, { item: 'tea', amount: 500 });
+  check(still.status === 201 && await orderStatus(shopUrl, still.json.order_id) === 'paid', 'a refused delivery must not break the running shop');
+  say('      the two refused requests changed nothing: another checkout -> order "paid"');
+  const takeover = await post(`${acmepayUrl}/v1/accounts`, { email: config.owner.email });
+  const reissue = await post(`${config.identity.issuer}/v1/identities`, { email: config.owner.email, consent: ['acmepay'] });
+  check(takeover.status === 409 && reissue.status === 409, 'the providers must not hand out the owner\'s account or identity to an unauthenticated caller');
+  say(`      a local process asking the providers for the owner's account or identity -> ${takeover.status} ${takeover.json.error}, ${reissue.status} ${reissue.json.error}`);
+  const realToken = secrets.find((s) => s.ref === token.ref).value;
+  const pay = (bearer) => post(`${acmepayUrl}/v1/payments`, { amount: 100, reference: 'owner-side check' }, { authorization: `Bearer ${bearer}` });
+  check((await pay(realToken)).status === 201, 'before revocation the provider must accept the real token');
   await call('revoke', { ref: token.ref });
+  const refused = await pay(realToken);
+  check(refused.status === 401, `after revocation the provider itself must refuse the real token, got ${refused.status}`);
+  say(`      owner-side check at the provider with the real token: accepted before revoke, ${refused.status} ${refused.json.error} after`);
   const after = await post(`${shopUrl}/checkout`, { item: 'coffee beans', amount: 1999 });
   check(after.status === 502 && after.json.provider_status === 401, 'a revoked token must be refused');
-  say(`      checkout after revocation -> ${after.json.provider_status}`);
+  say(`      checkout through the shop after revocation -> ${after.json.provider_status}`);
   const statusText = await call('target_status', { target: 'shop' });
   check(statusText.status === 'running', 'target_status must report a running shop');
 
@@ -189,11 +202,11 @@ try {
     'tool results and errors': transcript.join('\n'),
     'audit log': fs.readFileSync(p.audit, 'utf8'),
     'application log': fs.readFileSync(path.join(p.logs, 'shop.log'), 'utf8'),
-    'provider logs': fs.readFileSync(path.join(p.logs, 'acmepay.log'), 'utf8') + fs.readFileSync(path.join(p.logs, 'acmeid.log'), 'utf8'),
+    'provider logs': fs.readFileSync(path.join(config.demo.providersDir, 'acmepay.log'), 'utf8') + fs.readFileSync(path.join(config.demo.providersDir, 'acmeid.log'), 'utf8'),
     'demo output': printed.join('\n'),
     'workspace files': tree.text,
     'application environment': fs.readFileSync(path.join(p.run, 'shop.env.json'), 'utf8'),
-    'Blindfold home on disk': readTree(home, { skip: ['data'] }).text,
+    'Blindfold home on disk': readTree(home, { skip: [] }).text,
   };
   check(secrets.length === 4, `expected 4 secret values in the vault, found ${secrets.length}`);
   const findings = scan(surfaces, secrets);
@@ -209,7 +222,7 @@ try {
 
   say('');
   say(`PASS. Stops waiting for a human: ${stops} (today: ${today.length}). Places where a model can read a secret value: 0.`);
-  say('      The application holds local stand-ins only. No key file exists: the whole Blindfold home was scanned too.');
+  say('      The application holds local stand-ins only. No key file exists: every file in the Blindfold home was scanned too.');
   say('      One-time owner setup: a vault under a master password, an identity, a list of allowed services.');
   say('      See README.md for what is not protected.');
 } catch (err) {
@@ -220,5 +233,6 @@ try {
   for (const fn of cleanup.reverse()) { try { await fn(); } catch { /* already gone */ } }
   fs.rmSync(workspace, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  fs.rmSync(`${home}-demo-providers`, { recursive: true, force: true, maxRetries: 3 });
   process.exit(exitCode);
 }

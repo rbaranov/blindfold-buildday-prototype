@@ -122,3 +122,21 @@ test('a recipe file that changed since the owner approved it is refused', async 
   await assert.rejects(loadRecipes({ recipes: { acmepay: { module, sha256: '0'.repeat(64) } } }), { code: 'recipe_changed' });
   await assert.rejects(loadRecipes({ recipes: { acmepay: { module: `${module}.missing`, sha256: 'x' } } }), { code: 'recipe_missing' });
 });
+
+test('a refused delivery leaves the stand-ins of a running target untouched', async () => {
+  const { broker, vault, ready } = setup();
+  await ready;
+  const revoked = [];
+  broker.gateway = {
+    revokeTarget: (name) => revoked.push(name),
+    grantToken: () => 'stand-in', grantWebhook: () => 'stand-in', outUrl: () => 'http://127.0.0.1:1/out', inUrl: () => 'http://127.0.0.1:1/in',
+  };
+  broker.config.targets.app.mode = 'proxy';
+  await broker.register({ service: 'fakepay' });
+  await broker.provision({ service: 'fakepay', kind: 'api_token' });
+  await assert.rejects(broker.deliver({ target: 'app', env: { APP_TOKEN: 'vault://fakepay/account' } }), { code: 'not_deliverable' });
+  await assert.rejects(broker.deliver({ target: 'app', env: { APP_TOKEN: 'vault://fakepay/api-token', OTHER: 'vault://fakepay/api-token' } }), { code: 'variable_not_accepted' });
+  await assert.rejects(broker.deliver({ target: 'app', env: { APP_TOKEN: 'vault://fakepay/missing' } }), { code: 'unknown_reference' });
+  assert.deepEqual(revoked, [], 'nothing may be revoked before the whole request is valid');
+  assert.ok((await vault.get('vault://fakepay/api-token')).value);
+});
