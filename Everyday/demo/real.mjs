@@ -39,7 +39,7 @@ const cleanup = [];
 let exitCode = 0;
 
 async function direct(pathname, token) {
-  const res = await fetch(API + pathname, { headers: { accept: 'application/json', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+  const res = await fetch(API + pathname, { headers: { accept: 'application/json', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(40000) });
   return res.status;
 }
 
@@ -49,7 +49,7 @@ try {
   say('One throwaway mailbox is created there and deleted at the end.');
 
   try {
-    const probe = await fetch(`${API}/domains`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    const probe = await fetch(`${API}/domains`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(40000) });
     if (!probe.ok) throw new Error(`mail.tm answered HTTP ${probe.status}: the service itself is unavailable right now`);
   } catch (err) {
     console.log(`\nNot run: ${/^mail\.tm answered/.test(err.message) ? err.message : `mail.tm cannot be reached from this machine (${err.message})`}.`);
