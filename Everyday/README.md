@@ -56,6 +56,8 @@ TODO link to the demo video.
 
 No other dependencies, no native modules: `npm install --ignore-scripts` is enough.
 
+The same three commands (`npm install --ignore-scripts`, `npm test`, `npm run demo`) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
+
 All code in this repository was written during the competitive part, 14:00 to 19:00 on 2 December 2026.
 
 ## Install and run
