@@ -173,13 +173,13 @@ export class Broker {
     }
     if (spec.needs === 'target') {
       const t = this.#target(target);
-      if (!t.def.webhookPath) {
+      if (!(t.def.webhookPaths?.[recipe.service] ?? t.def.webhookPath)) {
         throw new BlindfoldError('bad_target', `Target "${t.name}" does not declare a webhook path.`);
       }
       // In proxy mode the provider talks to the gateway, which verifies and re-signs.
       params.url = this.#mode(t) === 'proxy'
         ? this.gateway.inUrl(t.name, recipe.service)
-        : `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`;
+        : `http://127.0.0.1:${t.def.port}${t.def.webhookPaths?.[recipe.service] ?? t.def.webhookPath}`;
       params.target = t.name;
     }
     const ctx = await this.#ctx(recipe.service);
@@ -248,7 +248,7 @@ export class Broker {
       } else if (role === 'credential') {
         secretEnv[variable] = this.gateway.grantToken(ref, entry.service, t.name);
       } else {
-        secretEnv[variable] = this.gateway.grantWebhook(ref, entry.service, t.name, `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`);
+        secretEnv[variable] = this.gateway.grantWebhook(ref, entry.service, t.name, `http://127.0.0.1:${t.def.port}${t.def.webhookPaths?.[entry.service] ?? t.def.webhookPath}`);
       }
     }
     // The application reaches each provider at a URL Blindfold chooses.
