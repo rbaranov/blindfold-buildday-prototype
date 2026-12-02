@@ -212,9 +212,10 @@ export class Broker {
         `Target "${t.name}" accepts: ${(t.def.acceptsEnv || []).join(', ')}.`);
     }
     const mode = this.#mode(t);
-    if (mode === 'proxy') this.gateway.revokeTarget(t.name);
-    const secretEnv = {};
-    const services = new Set();
+
+    // Validate the whole request before anything changes: a refused delivery
+    // must leave a running target and its stand-ins exactly as they were.
+    const plan = [];
     for (const [variable, ref] of Object.entries(env)) {
       if (!(t.def.acceptsEnv || []).includes(variable)) {
         throw new BlindfoldError('variable_not_accepted', `Target "${t.name}" does not accept the variable "${variable}".`,
@@ -229,23 +230,29 @@ export class Broker {
         throw new BlindfoldError('revoked', `${ref} was revoked and cannot be delivered.`, 'Provision a new one.');
       }
       const role = this.recipes[entry.service]?.kinds[entry.kind]?.role;
-      services.add(entry.service);
+      if (mode === 'proxy' && role !== 'credential' && role !== 'signature') {
+        throw new BlindfoldError('not_deliverable', `${ref} cannot be delivered through the gateway.`);
+      }
+      if (mode === 'proxy' && role === 'signature' && entry.target !== t.name) {
+        throw new BlindfoldError('wrong_target', `${ref} was created for target "${entry.target}", not "${t.name}".`,
+          `Provision a webhook with target "${t.name}".`);
+      }
+      plan.push({ variable, ref, entry, role });
+    }
+
+    const secretEnv = {};
+    if (mode === 'proxy') this.gateway.revokeTarget(t.name);
+    for (const { variable, ref, entry, role } of plan) {
       if (mode !== 'proxy') {
         secretEnv[variable] = entry.value;
       } else if (role === 'credential') {
         secretEnv[variable] = this.gateway.grantToken(ref, entry.service, t.name);
-      } else if (role === 'signature') {
-        if (entry.target !== t.name) {
-          throw new BlindfoldError('wrong_target', `${ref} was created for target "${entry.target}", not "${t.name}".`,
-            `Provision a webhook with target "${t.name}".`);
-        }
-        secretEnv[variable] = this.gateway.grantWebhook(ref, entry.service, t.name, `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`);
       } else {
-        throw new BlindfoldError('not_deliverable', `${ref} cannot be delivered through the gateway.`);
+        secretEnv[variable] = this.gateway.grantWebhook(ref, entry.service, t.name, `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`);
       }
     }
     // The application reaches each provider at a URL Blindfold chooses.
-    for (const service of services) {
+    for (const service of new Set(plan.map((item) => item.entry.service))) {
       const variable = t.def.serviceUrlEnv?.[service];
       if (variable) secretEnv[variable] = mode === 'proxy' ? this.gateway.outUrl(service) : this.config.services[service].baseUrl;
     }

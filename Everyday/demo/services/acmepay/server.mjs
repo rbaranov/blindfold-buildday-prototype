@@ -33,11 +33,14 @@ const newId = (prefix) => `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 const newSecret = (prefix) => `${prefix}_${crypto.randomBytes(24).toString('hex')}`;
 const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
-export function createAccount(email, name) {
+// `verified` is true only when the e-mail was proven through the identity provider.
+export function createAccount(email, name, { verified = false } = {}) {
   const existing = Object.values(state.accounts).find((a) => a.email === email);
   const accountKey = newSecret('acmepay_acct');
   if (existing) {
-    // Signing up again rotates the account key, like "regenerate key" in a dashboard.
+    // Only a sign-in proven by the identity provider may get a new key for an
+    // existing account ("regenerate key"). An unauthenticated request never does.
+    if (!verified) throw httpError(409, 'account_exists', 'An account with this e-mail already exists. Sign in through the identity provider.');
     existing.keyHash = hash(accountKey);
     save();
     return { account_id: existing.id, account_key: accountKey, email };
@@ -149,10 +152,11 @@ const routes = {
     if (tokenResponse.status !== 200) throw httpError(502, 'identity_provider_error', `The identity provider refused the code (${tokenResponse.status}).`);
     const claims = await verifyIdToken((await tokenResponse.json()).id_token, pending.nonce);
     console.log(`signup: ${claims.email} via ${claims.iss}`);
-    send(res, 201, { ...createAccount(claims.email, claims.name), signed_up_with: claims.iss, terms_version: TERMS_VERSION });
+    send(res, 201, { ...createAccount(claims.email, claims.name, { verified: true }), signed_up_with: claims.iss, terms_version: TERMS_VERSION });
   },
 
-  // Direct sign-up. Used by `setup` as the fallback when the agent does not register through AcmeID.
+  // Direct sign-up with an unverified e-mail: what a human does by hand in the demo's "today" path.
+  // It cannot touch an existing account.
   'POST /v1/accounts': async (req, res) => {
     const { body } = await readJson(req);
     if (typeof body.email !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(body.email)) {

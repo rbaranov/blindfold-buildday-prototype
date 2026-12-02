@@ -20,7 +20,6 @@ export function paths(home = homeDir()) {
     run: path.join(home, 'run'),
     audit: path.join(home, 'audit.jsonl'),
     logs: path.join(home, 'logs'),
-    data: path.join(home, 'data'),
   };
 }
 

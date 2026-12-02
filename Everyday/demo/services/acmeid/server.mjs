@@ -81,13 +81,13 @@ const routes = {
       throw httpError(400, 'invalid_request', '"email" is required.');
     }
     const consent = Array.isArray(body.consent) ? body.consent.filter((c) => typeof c === 'string') : [];
-    let user = Object.values(state.users).find((u) => u.email === body.email);
-    if (!user) {
-      user = { sub: `user_${crypto.randomBytes(6).toString('hex')}`, email: body.email, name: body.name || body.email, consent };
-      state.users[user.sub] = user;
-    } else {
-      user.consent = consent;
+    // This endpoint stands in for the owner's first sign-in. It creates an
+    // identity once; nobody can mint another session for an existing one.
+    if (Object.values(state.users).some((u) => u.email === body.email)) {
+      throw httpError(409, 'identity_exists', 'This identity already exists.');
     }
+    const user = { sub: `user_${crypto.randomBytes(6).toString('hex')}`, email: body.email, name: body.name || body.email, consent };
+    state.users[user.sub] = user;
     const session = `acmeid_sess_${crypto.randomBytes(24).toString('hex')}`;
     state.sessions[hash(session)] = user.sub;
     save();
