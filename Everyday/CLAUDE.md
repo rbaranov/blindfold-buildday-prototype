@@ -1,0 +1,5 @@
+# Blindfold project
+
+This folder contains Blindfold, an MCP server that lets a coding agent obtain and use secrets without seeing them, plus local example services (`examples/`).
+
+When a task here needs an account at a service, an API token, a webhook secret, or a secret in an application's environment, use the `blindfold` MCP tools (`describe_service`, `register`, `provision`, `deliver`, `target_status`, `revoke`). Do not ask the human to create or paste credentials, do not read `~/.blindfold`, and do not put secrets into files. Reply in English.

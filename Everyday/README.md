@@ -35,6 +35,7 @@ Both columns are printed by `npm run demo`, which runs the two ways through the 
 - **Delivery only to targets the owner declared**: the agent names a target, it cannot choose the command that receives a secret. Account keys and the owner's identity are never delivered anywhere.
 - **Revocation** by reference.
 - **Audit log** of every request, without values.
+- **A project skill and settings for Claude Code**: with them the agent reaches for Blindfold by itself instead of asking the human.
 - **Leak scan** with a negative control: every stored value is searched for (raw, base64, hex, URL-encoded) in everything a model could read; a planted leak must be caught.
 - **Local services** that speak real protocols, so that no accounts are needed: AcmeID (identity provider: OpenID Connect discovery, `/authorize`, `/token`, RS256 ID tokens, JWKS), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, revocation, HMAC-signed webhooks) and a shop application.
 - **Three extension points**: service recipes, vaults, delivery targets. A new one is a module and a line of configuration.
@@ -51,7 +52,7 @@ TODO link to the demo video.
 |---|---|---|---|
 | Node.js | 20 or newer | MIT | Runtime; `node:crypto`, `node:http`, `node:test` |
 | `@modelcontextprotocol/sdk` | 1.32 | MIT | MCP server and the demo's MCP client |
-| Claude Code | | | Wrote the project; runs the extended scenario |
+| Claude Code | 2.x | Proprietary (Anthropic) | Wrote the project; runs the extended scenario |
 
 No other dependencies, no native modules: `npm install --ignore-scripts` is enough.
 
@@ -84,13 +85,36 @@ The demo takes a few seconds and exits with code 0 when every check passed. It i
 7. `Leak scan: ... 0 found` and `a planted base64 leak -> caught`.
 8. The last line starts with `PASS`.
 
+Unit tests (13, on `node:test`, no extra dependencies): `npm test`.
+
+### Extended: the same task done by Claude Code
+
+This is the real proof that the agent does not stop. It needs your own Claude Code; nothing else.
+
+1. In your terminal, in the `Everyday` folder: `npm run setup`. It asks for a master password, creates the vault and the configuration in `~/.blindfold` (or `BLINDFOLD_HOME`), and connects the demo identity.
+2. In a second terminal: `npm run services`. Keep it open.
+3. Open Claude Code in the `Everyday` folder and accept the trust dialog. The folder's `.mcp.json` connects the Blindfold server, `.claude/settings.json` allows its tools and denies reading `~/.blindfold`, and the skill in `.claude/skills/blindfold` tells the agent to use Blindfold instead of asking you.
+4. Ask: `Connect AcmePay payments to the shop and prove a test payment goes through.`
+5. Expected: the agent calls `describe_service`, `register`, `provision` twice and `deliver`, then makes a test checkout with `curl` and reports an order in the status `paid`. It does not ask you for an account, a key or a secret.
+6. Optional: save the transcript and run `npm run scan -- <file>`. It searches the file for every value in the vault and prints the count.
+
+A recorded session, exactly as it ran during the event, is in [docs/claude-code-session.md](docs/claude-code-session.md): 16 turns, 28 seconds, 0 questions to the human, leak scan of the raw transcript 0 found.
+
+To lock the vault afterwards: `npm run setup -- --lock`. Blindfold never deletes `~/.blindfold`; remove the folder yourself when you are done.
+
 Bad input that is handled: unknown service, kind, target or reference; scopes outside the recipe; a variable the target does not accept; missing setup; provider not running; a taken port; a damaged or locked vault (never overwritten); oversized or non-JSON request bodies in the local services. Each answers with a message and a hint, not a stack trace.
 
 ## How we used Claude Code
 
-Claude Code wrote the whole project in one working session: the design, the spec, the code and this README. The design is in [docs/spec.md](docs/spec.md), the running record in [docs/claude-code-log.md](docs/claude-code-log.md).
+Claude Code wrote the whole project in one working session: the expected result, the spec, the code, the tests and this README. The design is in [docs/spec.md](docs/spec.md), the running record with times and commits in [docs/claude-code-log.md](docs/claude-code-log.md).
 
-TODO three examples.
+What carried the work: one long autonomous run with the whole design in context; MCP (the product is an MCP server, and the demo is an MCP client); a project skill and permission rules; headless mode (`claude -p` with a JSON stream) to run and record the real session; web search to compare with existing tools; a second-opinion review of its own plan before coding.
+
+Three examples of where it helped and what had to be corrected:
+
+1. **The base path in one pass.** From the spec, Claude Code wrote the vault, the broker, the recipe, the delivery target, the MCP server, two local services and the demo, about 1,200 lines in 20 files, in seven minutes. Checked by the demo's own assertions and by a fresh clone in an empty home directory: both passed on the first run. *Corrected:* nothing in the code, but the plan behind it had been wrong twice (next example).
+2. **It narrowed the product to what was easy, and its own plan contradicted itself.** The first design had the human paste one account key per service. The owner rejected it: the whole point is that development does not stop, so registration by the agent became part of the scenario (OpenID Connect, bounded by an allow-list). A second-opinion review of the plan also found that the demo relied on `revoke` while the scope had cut it, and that the webhook would have been registered for a port the shop did not have yet. All three were fixed before the first line of code.
+3. **The first real session stopped on a permission prompt.** Claude Code ran itself headless against the finished server. The run ended in 25 seconds with "the session refused both Blindfold tools": in an untrusted workspace the project's allow rules are ignored. That is exactly the kind of stop the product exists to remove. *Corrected:* the recorded run passes the allowed tools explicitly, and this README tells reviewers to accept the trust dialog. The second run finished the task in 28 seconds with no question to the human; Claude Code then scanned its own transcript for the four vault values and found none.
 
 ## Limits
 

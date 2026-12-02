@@ -5,12 +5,15 @@
   "type": "module",
   "description": "Blindfold: secure passwords & secrets manager for AI agents. An MCP server that lets a coding agent register with services, mint tokens and deliver secrets without ever seeing a value.",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "demo": "node scripts/demo.mjs",
     "setup": "node scripts/setup.mjs",
     "services": "node scripts/services.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "scan": "node scripts/scan.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"
