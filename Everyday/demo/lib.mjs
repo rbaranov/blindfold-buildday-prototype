@@ -1,5 +1,5 @@
 // Helpers of the local demonstration: a Blindfold home configured for the demo
-// services (AcmeID, AcmePay, the shop), and starting and stopping them.
+// services (AcmeID, AcmePay, AcmeMail, the shop), and starting and stopping them.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -36,22 +36,30 @@ export async function createHome({ home, masterPassword, vaultType = 'file' }) {
   const providersDir = `${path.resolve(home)}-demo-providers`;
   fs.mkdirSync(providersDir, { recursive: true, mode: 0o700 });
   const ports = {};
-  for (const name of ['acmepay', 'acmeid', 'shop', 'gateway']) ports[name] = await freePort();
-  const recipeFile = path.join(projectDir, 'demo', 'recipes', 'acmepay.mjs');
+  for (const name of ['acmepay', 'acmemail', 'acmeid', 'shop', 'gateway']) ports[name] = await freePort();
+  // A service is one recipe file plus the configuration below.
+  const recipe = (name) => {
+    const module = path.join(projectDir, 'demo', 'recipes', `${name}.mjs`);
+    return { module, sha256: fileHash(module) };
+  };
   const config = {
     version: 1,
     owner: { email: 'owner@example.test', name: 'Demo Owner' },
     // Which vault adapter holds the secrets: "file" (Blindfold's own encrypted file) or "kdbx" (KeePass).
     vault: vaultType === 'kdbx' ? { type: 'kdbx', file: 'vault.kdbx' } : { type: 'file', file: 'vault.json' },
     // Service recipes, pinned by content hash: a changed file is refused.
-    recipes: { acmepay: { module: recipeFile, sha256: fileHash(recipeFile) } },
+    recipes: { acmepay: recipe('acmepay'), acmemail: recipe('acmemail') },
     // The services the agent may register with, and accept terms for, on the owner's behalf.
-    policy: { register: ['acmepay'] },
+    policy: { register: ['acmepay', 'acmemail'] },
     // The owner's identity at the identity provider; the session lives in the vault.
     identity: { provider: 'acmeid', issuer: `http://127.0.0.1:${ports.acmeid}`, ref: 'vault://identity/acmeid' },
     services: {
       acmepay: {
         baseUrl: `http://127.0.0.1:${ports.acmepay}`,
+        identityProvider: `http://127.0.0.1:${ports.acmeid}`,
+      },
+      acmemail: {
+        baseUrl: `http://127.0.0.1:${ports.acmemail}`,
         identityProvider: `http://127.0.0.1:${ports.acmeid}`,
       },
     },
@@ -68,8 +76,10 @@ export async function createHome({ home, masterPassword, vaultType = 'file' }) {
         port: ports.shop,
         health: '/health',
         webhookPath: '/webhooks/acmepay',
-        acceptsEnv: ['ACMEPAY_TOKEN', 'ACMEPAY_WEBHOOK_SECRET'],
-        serviceUrlEnv: { acmepay: 'ACMEPAY_URL' },
+        // One path per provider that sends webhooks to this application.
+        webhookPaths: { acmepay: '/webhooks/acmepay', acmemail: '/webhooks/acmemail' },
+        acceptsEnv: ['ACMEPAY_TOKEN', 'ACMEPAY_WEBHOOK_SECRET', 'ACMEMAIL_KEY', 'ACMEMAIL_WEBHOOK_SECRET'],
+        serviceUrlEnv: { acmepay: 'ACMEPAY_URL', acmemail: 'ACMEMAIL_URL' },
       },
     },
     ports,
@@ -113,25 +123,37 @@ export async function stopChild(child) {
   await Promise.race([gone, sleep(3000)]);
 }
 
-/** Start the local provider services (AcmeID, AcmePay) for a Blindfold home. Returns a stop function. */
+/** Start the local provider services (AcmeID, AcmePay, AcmeMail) for a Blindfold home. Returns a stop function. */
 export async function startServices(home, { quiet = true } = {}) {
   const config = loadConfig(home);
   const dir = config.demo.providersDir;
   const children = [];
   const stop = async () => { for (const c of children) await stopChild(c); };
   const acmepayUrl = config.services.acmepay.baseUrl;
+  // A home set up before AcmeMail existed has no such service: it keeps working with AcmePay alone.
+  const acmemailUrl = config.services.acmemail?.baseUrl || null;
   const acmeidUrl = config.identity.issuer;
   children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmeid', 'server.mjs'), {
     PORT: String(config.ports.acmeid),
     ACMEID_DATA: path.join(dir, 'acmeid.json'),
-    ACMEID_CLIENTS: JSON.stringify([{ client_id: 'acmepay', redirect_uri: `${acmepayUrl}/signup/callback` }]),
+    ACMEID_CLIENTS: JSON.stringify([
+      { client_id: 'acmepay', redirect_uri: `${acmepayUrl}/signup/callback` },
+      ...(acmemailUrl ? [{ client_id: 'acmemail', redirect_uri: `${acmemailUrl}/signup/callback` }] : []),
+    ]),
   }, quiet ? path.join(dir, 'acmeid.log') : null));
   children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmepay', 'server.mjs'), {
     PORT: String(config.ports.acmepay),
     ACMEID_URL: acmeidUrl,
     ACMEPAY_DATA: path.join(dir, 'acmepay.json'),
   }, quiet ? path.join(dir, 'acmepay.log') : null));
-  for (const [name, url] of [['AcmeID', acmeidUrl], ['AcmePay', acmepayUrl]]) {
+  if (acmemailUrl) {
+    children.push(startNode(path.join(projectDir, 'demo', 'services', 'acmemail', 'server.mjs'), {
+      PORT: String(config.ports.acmemail),
+      ACMEID_URL: acmeidUrl,
+      ACMEMAIL_DATA: path.join(dir, 'acmemail.json'),
+    }, quiet ? path.join(dir, 'acmemail.log') : null));
+  }
+  for (const [name, url] of [['AcmeID', acmeidUrl], ['AcmePay', acmepayUrl], ...(acmemailUrl ? [['AcmeMail', acmemailUrl]] : [])]) {
     if (!(await waitHealthy(`${url}/health`))) {
       await stop();
       throw new Error(`${name} did not start at ${url}. Is the port taken?${quiet ? ` See the logs in ${dir}.` : ''}`);

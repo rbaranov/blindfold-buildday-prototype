@@ -108,20 +108,45 @@ export class Gateway {
     return send(res, 404, { error: 'not_found' });
   }
 
+  /**
+   * The grant behind the stand-in the application presented. Where a credential
+   * travels is the recipe's knowledge: each credential kind may say how to
+   * `extract` it from the request headers; without that it is a Bearer token.
+   */
+  #grantFor(recipe, service, headers) {
+    if (!recipe?.kinds) return null;
+    for (const kind of Object.values(recipe.kinds)) {
+      if (kind.role !== 'credential') continue;
+      let presented;
+      try {
+        presented = typeof kind.extract === 'function'
+          ? kind.extract(headers)
+          : /^Bearer\s+(\S+)$/.exec(headers.authorization || '')?.[1];
+      } catch {
+        continue;
+      }
+      if (typeof presented !== 'string' || !presented) continue;
+      const grant = this.#tokens.get(presented);
+      if (grant && grant.service === service) return grant;
+    }
+    return null;
+  }
+
   async #outbound(req, res, service, path) {
-    const standIn = /^Bearer\s+(\S+)$/.exec(req.headers.authorization || '')?.[1];
-    const grant = standIn && this.#tokens.get(standIn);
     const recipe = this.recipes[service];
+    const grant = this.#grantFor(recipe, service, req.headers);
     const base = this.config.services?.[service]?.baseUrl;
-    if (!grant || grant.service !== service || !recipe || !base) {
+    if (!grant || !base) {
       return send(res, 401, { error: 'unknown_local_token', message: 'This gateway does not know that token for this service.' });
     }
     const entry = await this.vault.get(grant.ref);
-    if (!entry?.value) {
+    if (!entry?.value || typeof recipe.kinds[entry.kind]?.inject !== 'function') {
       this.audit?.record('gateway.out', { target: grant.target, service, method: req.method, path, ref: grant.ref }, { ok: false, status: 401, reason: 'revoked' });
       return send(res, 401, { error: 'invalid_token', message: 'The credential behind this local token was revoked.' });
     }
     const body = ['GET', 'HEAD'].includes(req.method) ? undefined : await readBody(req);
+    // Only these headers go to the provider. The header in which the application
+    // presented its stand-in is never forwarded: `inject` sets the real credential.
     const headers = {};
     for (const name of ['content-type', 'accept', 'idempotency-key']) if (req.headers[name]) headers[name] = req.headers[name];
     recipe.kinds[entry.kind].inject(headers, entry.value);
