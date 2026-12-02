@@ -5,8 +5,9 @@
 //   { "acmepay": { "business-verification": "2026-12-02T10:00:00.000Z" } }
 //
 // The file lives in the Blindfold home and holds no secret, so it needs no
-// master password. It is outside the agent's workspace: an agent cannot mark
-// a step as done for itself.
+// master password. It is a record, not a barrier: nothing here stops a process
+// with the owner's file permissions from writing it. What enforces a step is
+// the provider, which refuses until the person has really done it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { BlindfoldError } from './errors.mjs';

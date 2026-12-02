@@ -105,7 +105,7 @@ export class Broker {
     const steps = [...new Set(asked.map(stepFor).filter(Boolean))];
     const gated = asked.filter((scope) => stepFor(scope));
     throw new BlindfoldError('needs_owner',
-      `Scope ${gated.join(', ')} at "${recipe.service}" waits for a step only the owner can do: ${steps.map((step) => `${step.title} (${step.id})`).join('; ')}.`,
+      `Scope ${gated.join(', ')} at "${recipe.service}" waits for a step only the owner can do: ${steps.map((step) => `${step.title} (${step.id})`).join('; ')}. The command in the hint is for the owner: do not run it yourself.`,
       steps.map((step) => step.how).filter(Boolean).join(' ') || 'Ask the owner to complete the step and mark it as done with `npm run owner-step`.');
   }
 

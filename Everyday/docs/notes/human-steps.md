@@ -118,6 +118,7 @@ After `owner-step done acmepay business-verification`, the same call for `acmepa
 
 ## Not verified, not done
 
+- The owner's record is not a security barrier. The command needs no password, so an agent that can run shell commands as the owner could mark a step itself. The skill and the `needs_owner` message forbid it, and the real check is the provider, which keeps refusing until the person has done the step. Protecting the record (for example by signing it with the master password) is not done.
 - `preflight` and the gate were not run through a live daemon and the MCP server: the daemon does not pass `ownerSteps` yet, and the demo does not call the tool. The tests call the broker and the tool's `run` directly.
 - The provider's gate has no automated test; it was checked by hand as listed above.
 - The recipe's mapping of the provider's 403 `verification_required` to `needs_owner` was not exercised end to end.

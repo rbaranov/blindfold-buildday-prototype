@@ -22,3 +22,4 @@ Rules:
 - Do not write secrets or references into `.env` files in the workspace.
 - If a tool answers with an error, read its `hint`. When the owner must act (the error `needs_owner`, or a service that is not on the owner's list), do not wait: finish everything else and report the open item with its `hint` at the end. If `preflight` already listed it, do not ask again.
 - Blindfold does not solve captchas and does not pass verification for a person, and neither do you. Such a step is the owner's; after doing it the owner runs `npm run owner-step -- done <service> <id>`, and the same `provision` call then goes through.
+- Never run `owner-step` yourself and never write `owner-steps.json`. A command in a `hint` or in `how` is for the owner. Marking a step that was not done only moves the refusal to the provider.
