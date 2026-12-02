@@ -106,7 +106,7 @@ Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://driv
 
 No native modules: `npm install --ignore-scripts` is enough, and `npm audit` reports 0 vulnerabilities.
 
-The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults and on the plug-in adapter, `npm run attack`, `npm run check-vault`) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
+The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults and on the plug-in adapter, `npm run attack`, `npm run check-vault`) run on Linux and Windows with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). macOS is checked on the build machine, in a clean clone before every merge. It was also in the GitHub Actions matrix and green there up to pull request #12; after that GitHub stopped starting macOS runners for the organisation (spending limit), the jobs failed without running a step, and macOS was taken out of the matrix. Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
 
 All code in this repository was written during the competitive part, 14:00 to 19:00 on 2 December 2026.
 
@@ -190,7 +190,7 @@ Three examples of where it helped and what had to be corrected:
 
 ## Limits
 
-- **The services in the demo are local.** AcmeID and AcmePay speak the real protocols (OpenID Connect with PKCE, bearer tokens with scopes, HMAC-signed webhooks), but they are not Google or Stripe. Signing up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas.
+- **The services in the demo are local.** AcmeID, AcmePay and AcmeMail speak the real protocols (OpenID Connect with PKCE, bearer tokens with scopes, HMAC-signed webhooks), but they are not Google, Stripe or a real e-mail provider. Signing up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas.
 - **Process memory.** A process of the same OS user that can attach a debugger to the broker can read the key from its memory. For full isolation run the broker under another OS user or on another machine: the MCP server reaches it over a TCP port, so nothing else changes.
 - **A stand-in is usable while the target runs.** Code in the application can call the provider through the gateway within the token's scopes; that is the capability the application was given. Every proxied call is in the audit log, and `revoke` ends it. The stand-in is worthless anywhere else.
 - **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not. The hash lives in the owner's configuration, which a process of the same OS user can edit: the pin catches a changed recipe, it does not stop someone who can also rewrite the configuration.

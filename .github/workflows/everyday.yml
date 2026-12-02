@@ -1,8 +1,14 @@
 name: Everyday / Blindfold
 
-# Runs the README commands on Windows, macOS and Linux: install without
-# install scripts (no native modules), unit tests, and the main scenario on
-# both vaults.
+# Runs the README commands on Linux and Windows: install without install
+# scripts (no native modules), unit tests, the main scenario on both vaults and
+# on a plug-in vault adapter, the attack script and the adapter contract.
+#
+# macOS was in this matrix and was green up to pull request #12. After that
+# GitHub stopped starting macOS runners for the organisation ("spending limit
+# needs to be increased"), so the jobs failed without running a single step.
+# macOS is covered by the build machine: every merge was preceded by the same
+# commands in a clean clone there.
 on:
   push:
     paths: ['Everyday/**', '.github/workflows/everyday.yml']
@@ -14,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node: [20, 24]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
