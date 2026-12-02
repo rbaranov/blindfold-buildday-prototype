@@ -62,7 +62,7 @@ What is not protected is listed under [Limits](#limits).
 The product and the demonstration are separate.
 
 - `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters), `leakscan.mjs`, `cli/scan.mjs`.
-- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, a shop application), `recipes/acmepay.mjs` (the service recipe, loaded by the broker as a plug-in), `run.mjs` (`npm run demo`), `setup.mjs` and `services.mjs` (the extended scenario).
+- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, a shop application), `recipes/acmepay.mjs` (the service recipe, loaded by the broker as a plug-in), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
 - `test/`: unit tests. `docs/`: spec, development log, recorded Claude Code session.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
 
@@ -81,7 +81,7 @@ The demo video is linked in the submission form.
 
 No native modules: `npm install --ignore-scripts` is enough, and `npm audit` reports 0 vulnerabilities.
 
-The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
+The same commands (`npm install --ignore-scripts`, `npm test`, `npm run demo` on both vaults, `npm run attack`) run on Windows, macOS and Linux with Node 20 and 24 in GitHub Actions: [.github/workflows/everyday.yml](../.github/workflows/everyday.yml). Nothing in the project is platform-specific: no OS keychain, no shell syntax in the npm scripts, child processes are started through Node itself.
 
 All code in this repository was written during the competitive part, 14:00 to 19:00 on 2 December 2026.
 
@@ -122,6 +122,16 @@ npm test
 ```
 
 (On Windows `cmd`: `set BLINDFOLD_VAULT=kdbx` first.)
+
+### Try to break it
+
+```
+npm run attack
+```
+
+It starts the same live system as the demo and then plays a hostile agent: a process with a shell under the same OS user, but without the master password. It reads every file in the Blindfold home, guesses the vault password, calls the broker's control API directly with the token it found on disk, tries made-up endpoints, uses the application's stand-ins at the gateway and at the provider, forges a webhook, asks the providers for the owner's account, asks Blindfold to hand over the account key, changes a pinned recipe, and reads the application's environment from the OS (`ps` on macOS, `/proc` on Linux; skipped on Windows). It prints one line per attempt with the status that came back and a verdict, and searches everything it obtained for every real value in the vault. The last line must be `PASS: 17 attempts, 0 exposed a secret value`.
+
+One attempt is marked `EXPECTED`, not `BLOCKED`: the stand-in read from the application's environment does make a payment through the gateway while the shop runs. That is the capability the application was given; the call is in the audit log, and the provider itself refuses the stand-in. What the script does not attempt is in [Limits](#limits): reading the broker's memory with a debugger, rewriting the owner's configuration, changing Blindfold's own code.
 
 ### Extended: the same task done by Claude Code
 
