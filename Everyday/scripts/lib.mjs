@@ -43,6 +43,8 @@ export async function createHome({ home, masterPassword }) {
     owner: { email: 'owner@example.test', name: 'Demo Owner' },
     // The services the agent may register with, and accept terms for, on the owner's behalf.
     policy: { register: ['acmepay'] },
+    // The owner's identity at the identity provider; the session lives in the vault.
+    identity: { provider: 'acmeid', issuer: `http://127.0.0.1:${acmeidPort}`, ref: 'vault://identity/acmeid' },
     services: {
       acmepay: {
         baseUrl: `http://127.0.0.1:${acmepayPort}`,
@@ -124,17 +126,48 @@ export async function startServices(home, { quiet = true } = {}) {
   const config = loadConfig(home);
   const p = paths(home);
   const children = [];
-  const acmepay = startNode(path.join(projectDir, 'examples', 'acmepay', 'server.mjs'), {
-    PORT: String(config.ports.acmepay),
-    ACMEPAY_DATA: path.join(p.data, 'acmepay.json'),
-  }, quiet ? path.join(p.logs, 'acmepay.log') : null);
-  children.push(acmepay);
   const stop = async () => { for (const c of children) await stopChild(c); };
-  if (!(await waitHealthy(`${config.services.acmepay.baseUrl}/health`))) {
-    await stop();
-    throw new Error(`AcmePay did not start on port ${config.ports.acmepay}. Is the port taken? See ${path.join(p.logs, 'acmepay.log')}.`);
+  const acmepayUrl = config.services.acmepay.baseUrl;
+  const acmeidUrl = config.identity.issuer;
+  children.push(startNode(path.join(projectDir, 'examples', 'acmeid', 'server.mjs'), {
+    PORT: String(config.ports.acmeid),
+    ACMEID_DATA: path.join(p.data, 'acmeid.json'),
+    ACMEID_CLIENTS: JSON.stringify([{ client_id: 'acmepay', redirect_uri: `${acmepayUrl}/signup/callback` }]),
+  }, quiet ? path.join(p.logs, 'acmeid.log') : null));
+  children.push(startNode(path.join(projectDir, 'examples', 'acmepay', 'server.mjs'), {
+    PORT: String(config.ports.acmepay),
+    ACMEID_URL: acmeidUrl,
+    ACMEPAY_DATA: path.join(p.data, 'acmepay.json'),
+  }, quiet ? path.join(p.logs, 'acmepay.log') : null));
+  for (const [name, url] of [['AcmeID', acmeidUrl], ['AcmePay', acmepayUrl]]) {
+    if (!(await waitHealthy(`${url}/health`))) {
+      await stop();
+      throw new Error(`${name} did not start at ${url}. Is the port taken?${quiet ? ` See the logs in ${p.logs}.` : ''}`);
+    }
   }
   return { config, stop, children };
+}
+
+/**
+ * The owner signs in at the identity provider once and consents to the
+ * services listed in policy.register. The session goes into the vault.
+ */
+export async function connectIdentity(home) {
+  const config = loadConfig(home);
+  const vault = ownerVault(home);
+  if (await vault.get(config.identity.ref)) return config.identity.ref;
+  const res = await fetch(`${config.identity.issuer}/v1/identities`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: config.owner.email, name: config.owner.name, consent: config.policy.register }),
+  });
+  if (res.status !== 201) throw new Error(`The identity provider refused to create the identity (HTTP ${res.status}).`);
+  const made = await res.json();
+  await vault.set(config.identity.ref, {
+    ref: config.identity.ref, service: 'identity', kind: 'identity', value: made.session, providerId: made.sub,
+    createdAt: new Date().toISOString(), revokedAt: null,
+  });
+  return config.identity.ref;
 }
 
 /** Fallback bootstrap: the owner's setup creates the provider account and stores its key. */

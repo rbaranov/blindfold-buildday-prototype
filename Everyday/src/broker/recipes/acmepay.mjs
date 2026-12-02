@@ -49,6 +49,44 @@ export default {
     },
   },
 
+  /**
+   * Sign up through the identity provider, the way a person clicks
+   * "Continue with ...". The owner's identity session is sent only to the
+   * identity provider the owner configured, and the account key only comes
+   * back from the service itself: both redirects are checked.
+   */
+  async register(ctx) {
+    const start = await call(ctx, 'GET', '/signup/start?accept_terms=true');
+    if (start.status !== 302) throw fail('start the sign-up', start);
+    const authorizeUrl = new URL(start.headers.get('location'));
+    if (authorizeUrl.origin !== new URL(ctx.identityProvider).origin) {
+      throw new BlindfoldError('untrusted_redirect', 'AcmePay redirected the sign-up to an identity provider the owner did not configure.');
+    }
+    let auth;
+    try {
+      auth = await fetch(authorizeUrl, { headers: { authorization: `Bearer ${ctx.identity}` }, redirect: 'manual' });
+    } catch {
+      throw new BlindfoldError('service_unreachable', `The identity provider does not answer at ${ctx.identityProvider}.`,
+        'Start the local services with `npm run services` and try again.');
+    }
+    if (auth.status !== 302) {
+      let code = '';
+      try { code = (await auth.json()).error; } catch { /* no body */ }
+      throw new BlindfoldError('identity_refused', `The identity provider refused the sign-in (HTTP ${auth.status}${code ? `, ${code}` : ''}).`,
+        'The owner connects an identity and gives consent with `npm run setup`.');
+    }
+    const callbackUrl = new URL(auth.headers.get('location'));
+    if (callbackUrl.origin !== new URL(ctx.baseUrl).origin) {
+      throw new BlindfoldError('untrusted_redirect', 'The identity provider redirected the sign-up to an unexpected address.');
+    }
+    const done = await call(ctx, 'GET', callbackUrl.pathname + callbackUrl.search);
+    if (done.status !== 201) throw fail('finish the sign-up', done);
+    return {
+      value: done.json.account_key, providerId: done.json.account_id, account: done.json.email,
+      via: 'AcmeID (OpenID Connect)', termsAccepted: done.json.terms_version,
+    };
+  },
+
   /** Bootstrap used by `setup` when registration through the identity provider is not available. */
   async createAccountDirect(ctx, owner) {
     const r = await call(ctx, 'POST', '/v1/accounts', { body: { email: owner.email, name: owner.name } });

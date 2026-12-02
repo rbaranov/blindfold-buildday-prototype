@@ -2,9 +2,11 @@
 // AcmePay: a local payment provider for the demo. It behaves like a real one
 // where it matters for secrets: accounts with an account key, scoped API
 // tokens (shown once, stored hashed), revocation, and webhooks signed with
-// HMAC-SHA256 over "<timestamp>.<body>".
+// HMAC-SHA256 over "<timestamp>.<body>". Sign-up goes through an OpenID
+// Connect identity provider ("Continue with AcmeID"), with PKCE and a verified
+// RS256 ID token.
 //
-//   PORT=4010 ACMEPAY_DATA=./acmepay.json node examples/acmepay/server.mjs
+//   PORT=4010 ACMEID_URL=http://127.0.0.1:4000 ACMEPAY_DATA=./acmepay.json node examples/acmepay/server.mjs
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { bearer, httpError, readJson, send, serve } from '../http-util.mjs';
@@ -12,6 +14,11 @@ import { bearer, httpError, readJson, send, serve } from '../http-util.mjs';
 const PORT = Number(process.env.PORT || 4010);
 const DATA = process.env.ACMEPAY_DATA || null;
 const SCOPES = ['payments:read', 'payments:write'];
+const ACMEID_URL = process.env.ACMEID_URL || null;
+const SELF = `http://127.0.0.1:${PORT}`;
+const CLIENT_ID = 'acmepay';
+const TERMS_VERSION = '2026-12';
+const pendingSignups = new Map();
 
 let state = { accounts: {}, keys: {}, endpoints: {}, payments: {} };
 if (DATA && fs.existsSync(DATA)) state = JSON.parse(fs.readFileSync(DATA, 'utf8'));
@@ -79,8 +86,71 @@ async function deliverWebhooks(payment) {
   }
 }
 
+async function verifyIdToken(idToken, nonce) {
+  const [h, p, sig] = String(idToken || '').split('.');
+  if (!h || !p || !sig) throw httpError(502, 'invalid_id_token', 'The identity provider returned a malformed ID token.');
+  const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+  const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+  if (header.alg !== 'RS256') throw httpError(502, 'invalid_id_token', 'Unexpected signing algorithm.');
+  const { keys } = await (await fetch(`${ACMEID_URL}/jwks.json`, { signal: AbortSignal.timeout(5000) })).json();
+  const jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) throw httpError(502, 'invalid_id_token', 'Unknown signing key.');
+  const ok = crypto.createVerify('RSA-SHA256').update(`${h}.${p}`)
+    .verify(crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(sig, 'base64url'));
+  if (!ok) throw httpError(502, 'invalid_id_token', 'The ID token signature does not verify.');
+  if (claims.iss !== ACMEID_URL || claims.aud !== CLIENT_ID) throw httpError(502, 'invalid_id_token', 'Wrong issuer or audience.');
+  if (claims.nonce !== nonce) throw httpError(502, 'invalid_id_token', 'Nonce mismatch.');
+  if (!(claims.exp > Date.now() / 1000)) throw httpError(502, 'invalid_id_token', 'The ID token has expired.');
+  if (!claims.email || claims.email_verified !== true) throw httpError(502, 'invalid_id_token', 'No verified e-mail in the ID token.');
+  return claims;
+}
+
 const routes = {
   'GET /health': (req, res) => send(res, 200, { ok: true, service: 'acmepay' }),
+
+  // "Continue with AcmeID": start of the sign-up. The terms must be accepted explicitly.
+  'GET /signup/start': (req, res, url) => {
+    if (!ACMEID_URL) throw httpError(501, 'signup_unavailable', 'This AcmePay instance has no identity provider configured.');
+    if (url.searchParams.get('accept_terms') !== 'true') {
+      throw httpError(400, 'terms_not_accepted', `Signing up requires accept_terms=true (terms version ${TERMS_VERSION}).`);
+    }
+    const state = crypto.randomBytes(16).toString('base64url');
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    pendingSignups.set(state, { verifier, nonce, expires: Date.now() + 120_000 });
+    const authorize = new URL(`${ACMEID_URL}/authorize`);
+    authorize.search = new URLSearchParams({
+      response_type: 'code', client_id: CLIENT_ID, redirect_uri: `${SELF}/signup/callback`, scope: 'openid email profile',
+      state, nonce, code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+    }).toString();
+    res.writeHead(302, { location: authorize.toString() });
+    res.end();
+  },
+
+  'GET /signup/callback': async (req, res, url) => {
+    const pending = pendingSignups.get(url.searchParams.get('state'));
+    pendingSignups.delete(url.searchParams.get('state'));
+    if (!pending || pending.expires < Date.now()) throw httpError(400, 'invalid_state', 'Unknown or expired sign-up.');
+    if (!url.searchParams.get('code')) throw httpError(400, 'invalid_request', 'No authorization code.');
+    let tokenResponse;
+    try {
+      tokenResponse = await fetch(`${ACMEID_URL}/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code', code: url.searchParams.get('code'), client_id: CLIENT_ID,
+          redirect_uri: `${SELF}/signup/callback`, code_verifier: pending.verifier,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      throw httpError(502, 'identity_provider_unreachable', 'The identity provider does not answer.');
+    }
+    if (tokenResponse.status !== 200) throw httpError(502, 'identity_provider_error', `The identity provider refused the code (${tokenResponse.status}).`);
+    const claims = await verifyIdToken((await tokenResponse.json()).id_token, pending.nonce);
+    console.log(`signup: ${claims.email} via ${claims.iss}`);
+    send(res, 201, { ...createAccount(claims.email, claims.name), signed_up_with: claims.iss, terms_version: TERMS_VERSION });
+  },
 
   // Direct sign-up. Used by `setup` as the fallback when the agent does not register through AcmeID.
   'POST /v1/accounts': async (req, res) => {

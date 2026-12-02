@@ -11,7 +11,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { scan } from '../src/leakscan.mjs';
 import { paths } from '../src/home.mjs';
 import {
-  checkNode, createHome, projectDir, randomPassword, readTree, revealAll, seedAccount, sleep,
+  checkNode, connectIdentity, createHome, projectDir, randomPassword, readTree, revealAll, sleep,
   startNode, startServices, stopChild, waitHealthy,
 } from './lib.mjs';
 
@@ -55,11 +55,12 @@ try {
   const config = await createHome({ home, masterPassword: randomPassword() });
   const services = await startServices(home);
   cleanup.push(services.stop);
-  await seedAccount(home);
+  await connectIdentity(home);
   const shopUrl = `http://127.0.0.1:${config.ports.shop}`;
   const acmepayUrl = config.services.acmepay.baseUrl;
   say(`      vault created under a generated master password in ${home}`);
-  say(`      AcmePay (local payment provider) is up at ${acmepayUrl}`);
+  say(`      AcmePay (local payment provider) is up at ${acmepayUrl}, AcmeID (local identity provider) at ${config.identity.issuer}`);
+  say('      owner identity connected; policy: the agent may register with "acmepay" only');
 
   const bareShop = startNode(path.join(projectDir, 'examples', 'shop', 'server.mjs'),
     { PORT: String(config.ports.shop), ACMEPAY_URL: acmepayUrl, ACMEPAY_TOKEN: '', ACMEPAY_WEBHOOK_SECRET: '' },
@@ -80,7 +81,10 @@ try {
     'agent: Please add both values to the server environment.',
   ];
   for (const line of today) say(`      ${line}`);
-  const accountKey = (await revealAll(home)).find((s) => s.ref === 'vault://acmepay/account').value;
+  // The human signs up by hand (a separate account) and creates the key in the "dashboard".
+  const manual = await post(`${acmepayUrl}/v1/accounts`, { email: 'human@example.test', name: 'Human' });
+  check(manual.status === 201, 'could not create the account for the simulated manual path');
+  const accountKey = manual.json.account_key;
   const pasted = await post(`${acmepayUrl}/v1/api-keys`, { scopes: ['payments:write'] }, { authorization: `Bearer ${accountKey}` });
   check(pasted.status === 201, 'could not create the token for the simulated manual path');
   const todayTranscript = [...today, `human: here is the key: ${pasted.json.token}`].join('\n');
@@ -132,7 +136,8 @@ try {
 
   const described = await call('describe_service', { service: 'acmepay' });
   check(described.kinds.api_token && described.kinds.webhook, 'describe_service must list both secret kinds');
-  await call('register', { service: 'acmepay' });
+  const registered = await call('register', { service: 'acmepay' });
+  check(registered.status === 'registered', 'the agent must be able to register with a listed service');
   const token = await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payments:write'] });
   const hook = await call('provision', { service: 'acmepay', kind: 'webhook', target: 'shop' });
   check(token.ref === 'vault://acmepay/api-token' && hook.ref === 'vault://acmepay/webhook-secret', 'unexpected references');
@@ -172,16 +177,17 @@ try {
     'tool results and errors': transcript.join('\n'),
     'audit log': fs.readFileSync(p.audit, 'utf8'),
     'application log': fs.readFileSync(path.join(p.logs, 'shop.log'), 'utf8'),
-    'provider log': fs.readFileSync(path.join(p.logs, 'acmepay.log'), 'utf8'),
+    'provider logs': fs.readFileSync(path.join(p.logs, 'acmepay.log'), 'utf8') + fs.readFileSync(path.join(p.logs, 'acmeid.log'), 'utf8'),
     'demo output': printed.join('\n'),
     'workspace files': tree.text,
   };
-  check(secrets.length === 3, `expected 3 secret values in the vault, found ${secrets.length}`);
+  check(secrets.length === 4, `expected 4 secret values in the vault, found ${secrets.length}`);
   const findings = scan(surfaces, secrets);
   say(`      ${secrets.length} values x ${Object.keys(surfaces).length} surfaces (${Object.keys(surfaces).join(', ')}; ${tree.files} workspace files),`);
   say(`      raw, base64, hex and URL-encoded: ${findings.length} found`);
   for (const f of findings) say(`      LEAK: ${f.ref} (${f.form}) in ${f.surface}`);
-  const planted = { ...surfaces, 'tool results and errors': `${surfaces['tool results and errors']}\n{"debug":"${Buffer.from(secrets[1].value).toString('base64')}"}` };
+  const leaky = secrets.find((s) => s.ref === token.ref);
+  const planted = { ...surfaces, 'tool results and errors': `${surfaces['tool results and errors']}\n{"debug":"${Buffer.from(leaky.value).toString('base64')}"}` };
   const control = scan(planted, secrets);
   say(`      control: a planted base64 leak -> ${control.length > findings.length ? 'caught' : 'MISSED'}`);
   check(control.length > findings.length, 'the leak scan missed a planted leak, so its "0 found" proves nothing');
@@ -189,7 +195,8 @@ try {
 
   say('');
   say(`PASS. Stops waiting for a human: ${stops} (today: ${today.length}). Secret values a model can read: 0 (today: ${todayPlaces.size} places).`);
-  say('      One-time owner setup: a vault under a master password. See README.md for what is not protected.');
+  say('      One-time owner setup: a vault under a master password, an identity, a list of allowed services.');
+  say('      See README.md for what is not protected.');
 } catch (err) {
   exitCode = 1;
   console.log('');
