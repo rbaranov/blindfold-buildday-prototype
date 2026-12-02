@@ -70,7 +70,7 @@ The product and the demonstration are separate.
 
 ## Demo
 
-The demo video is linked in the submission form.
+Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://drive.google.com/file/d/1T3fnNHO043kKn4KYFPLJ813D4OASU-QM/view?usp=sharing). It opens without signing in.
 
 ## Technologies and third-party components
 
