@@ -34,7 +34,7 @@ Both columns are printed by `npm run demo`, which runs the two ways through the 
 - **Use without possession**: `deliver` starts the application with local stand-ins. Outbound calls go through the Blindfold gateway, which swaps in the real token; provider webhooks arrive at the gateway, which verifies the real signature and signs again with the stand-in. The application code is unchanged, and the real values never leave the broker.
 - **Two vaults**, chosen by configuration:
   - Blindfold's own encrypted file (default): AES-256-GCM, key derived from the master password with scrypt, Node's own crypto.
-  - **KeePass (KDBX 4)**: the same secrets in a `.kdbx` file that KeePass clients open with the same master password. The title of an entry is the reference, the user name is the service, the password is the value. `BLINDFOLD_VAULT=kdbx npm run demo` runs the whole scenario on it.
+  - **KeePass (KDBX 4)**: the same secrets in a `.kdbx` file that KeePass clients open with the same master password (checked during the event in OneKeePass on macOS). The title of an entry is the reference, the user name is the service, the password is the value. `BLINDFOLD_VAULT=kdbx npm run demo` runs the whole scenario on it.
   - A vault adapter is four methods (`get`, `set`, `list`, `delete`); another password manager is another module in `src/vault/`.
 - **Revocation** by reference, and an **audit log** of every request and every proxied call, without values.
 - **Leak scan** with a negative control: every stored value is searched for (raw, base64, hex, URL-encoded) in everything a model could read, in the application's environment and in the whole Blindfold home on disk; a planted leak must be caught.
@@ -160,5 +160,4 @@ Three examples of where it helped and what had to be corrected:
 - **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not. The hash lives in the owner's configuration, which a process of the same OS user can edit: the pin catches a changed recipe, it does not stop someone who can also rewrite the configuration.
 - **The demo providers run on the same machine.** Their own databases and logs are in `<Blindfold home>-demo-providers`, outside the Blindfold home. AcmePay keeps webhook signing secrets there in clear text, as a provider must in order to sign; with a real provider that storage is on its servers.
 - **`direct` delivery mode** exists for targets that cannot be put behind the gateway; it gives the process the real values. The demo does not use it.
-- **KeePass clients.** The KDBX file is created and read back by the `kdbxweb` library; opening it in KeePassXC was not checked during the event.
 - **The leak scan** matches whole values in four encodings. It does not detect partial or otherwise transformed values.
