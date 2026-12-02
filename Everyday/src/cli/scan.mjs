@@ -20,6 +20,14 @@ if (files.length === 0) {
   process.exit(2);
 }
 
+// Check the arguments before asking for the password.
+for (const file of files) {
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    console.error(`Not a file: ${file}\nUsage: npm run scan -- <file> [more files]`);
+    process.exit(2);
+  }
+}
+
 try {
   const secrets = await revealAll(homeDir(), await readMasterPassword('Master password (hidden): '));
   if (secrets.length === 0) {
@@ -28,10 +36,6 @@ try {
   }
   const surfaces = {};
   for (const file of files) {
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-      console.error(`Not a file: ${file}`);
-      process.exit(2);
-    }
     surfaces[file] = fs.readFileSync(file, 'utf8');
   }
   const findings = scan(surfaces, secrets);

@@ -1,6 +1,6 @@
 # A real Claude Code session with Blindfold
 
-Recorded on 2 December 2026 at 17:19 during the event, on the final version (broker with the vault key in memory, gateway with local stand-ins, two services, `preflight`). Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
+Recorded on 2 December 2026 at 17:19 during the event, on the version committed as 82e99c7 (broker with the vault key in memory, gateway with local stand-ins, two services, `preflight`). Nothing here is scripted: this is the transcript of one headless Claude Code run in this folder, after `npm run setup` and with `npm run services` running.
 
 ```bash
 claude -p "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." \

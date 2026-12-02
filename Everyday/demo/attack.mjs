@@ -29,6 +29,10 @@ import {
 checkNode();
 
 const vaultType = process.env.BLINDFOLD_VAULT || 'file';
+if (!['file', 'kdbx'].includes(vaultType)) {
+  console.error(`Unknown vault type "${vaultType}" in BLINDFOLD_VAULT.\nUse one of: file, kdbx.`);
+  process.exit(2);
+}
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-attack-'));
 const home2 = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-attack-recipe-'));
 const recipeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-attack-copy-'));
