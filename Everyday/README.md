@@ -4,7 +4,7 @@ Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
 **Blindfold: a secure password and secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
 
-The demonstration runs against three local services that speak the real protocols: an OpenID Connect identity provider, a payment provider and an e-mail provider. No real provider is connected yet.
+The main demonstration runs against three local services that speak the real protocols (an OpenID Connect identity provider, a payment provider, an e-mail provider), so it needs no network and no account. `npm run demo:real` runs the chain against a real service on the internet that nobody here controls, mail.tm: Blindfold creates a mailbox there, an application reads it through the gateway, and `revoke` deletes it.
 
 Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `Everyday` folder:
 
@@ -12,6 +12,7 @@ Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `E
 npm install
 npm run demo      # the whole scenario through a real MCP client; the last block starts with PASS
 npm run attack    # a hostile process of the same user tries 17 ways to get a secret; 0 exposed
+npm run demo:real # optional, needs internet: the chain on a real third-party service (mail.tm)
 ```
 
 ## What it does and who it is for
@@ -49,7 +50,7 @@ Tools that keep secrets away from coding agents already exist. I looked at them 
 
 What Blindfold adds is the step where the session actually stops: signing up and creating the token and the webhook at the provider, then connecting them to the application, as one unattended chain behind MCP tools, with the human-only steps collected up front. The agent never chooses the command that receives a secret. The gateway idea is the same as Phantom's proxy, extended to inbound webhooks. And the claims can be checked with two commands.
 
-Where Blindfold is weaker: it is one day old, it works with local demo services only (two providers and an identity provider), not with a real one, and it has two vault adapters; the tools above are mature and work with real services today.
+Where Blindfold is weaker: it is one day old, besides its local demo services it has been run against one real service only, and a simple one (mail.tm: sign-up through an API, a bearer token, no webhooks), and it has two vault adapters; the tools above are mature and work with real services today.
 
 ## What is implemented
 
@@ -57,6 +58,7 @@ Where Blindfold is weaker: it is one day old, it works with local demo services 
 - **Registration by the agent**: `register` signs up with a service the way a person clicks "Continue with ...": the OpenID Connect authorization code flow with PKCE against an identity provider, using the owner's identity from the vault. It works only for services on the owner's list; the accepted terms version is written to the audit log.
 - **One stop at the start instead of several in the middle**: some steps only a person can do (identity verification, a captcha, a payment card). The agent calls `preflight` first, with every service the task needs, and gets one list: what Blindfold will do by itself, and what needs the owner, with the exact instruction. A scope behind such a step is refused with `needs_owner` until the owner has done it and recorded it with `npm run owner-step -- done <service> <step>`; if the record says done but the provider disagrees, the provider's refusal is passed on as `needs_owner` too (checked by hand against a running broker: refused, refused by the provider, granted after verification). Blindfold does not bypass captchas or verification; it moves the stop to the start and makes it one.
 - **Two services, shaped differently**: AcmePay (payments: bearer tokens with scopes, webhooks signed with HMAC-SHA256 over a timestamp and the body) and AcmeMail (transactional e-mail: the key travels in its own header `x-acmemail-key`, webhooks are signed with HMAC-SHA512 in base64, no timestamp). The second one took one recipe file (`demo/recipes/acmemail.mjs`) and configuration; the agent uses the same tools in the same order.
+- **One real service**: `demo/recipes/mailtm.mjs` is a recipe for mail.tm, a disposable-mailbox service on the internet with a public API. `register` creates a mailbox with a generated address and password (the password goes to the vault and nowhere else), `provision` mints a bearer token, the application reads the mailbox through the gateway with a stand-in, and `revoke` deletes the mailbox at the provider. It took one recipe file and configuration; the broker got two lines. `npm run demo:real` runs it.
 - **Scoped tokens and webhooks**: a service recipe caps the scopes the agent may ask for; a wider request is refused.
 - **Use without possession**: `deliver` starts the application with local stand-ins. Outbound calls go through the Blindfold gateway, which swaps in the real token; provider webhooks arrive at the gateway, which verifies the real signature and signs again with the stand-in. The application code is unchanged, and the real values never leave the broker.
 - **Two vaults**, chosen by configuration:
@@ -89,7 +91,7 @@ What is not protected is listed under [Limits](#limits).
 The product and the demonstration are separate.
 
 - `src/`: Blindfold itself. `mcp/server.mjs` (MCP server, a thin client of the broker), `daemon.mjs` (the broker process that holds the key), `broker/` (broker, gateway, recipe loader, process target, audit log), `vault/` (file and KDBX adapters, the plug-in loader, the adapter contract), `leakscan.mjs`, `report.mjs`, `cli/` (`scan`, `check-vault`, `owner-step`, `report`).
-- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the two service recipes, loaded by the broker as plug-ins), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
+- `demo/`: everything for the local demonstration. `services/` (AcmeID identity provider, AcmePay payment provider, AcmeMail e-mail provider, a shop application), `recipes/` (the service recipes, loaded by the broker as plug-ins: two local services and mail.tm), `vault-plugins/` (an example third-party vault adapter), `run.mjs` (`npm run demo`), `real.mjs` (`npm run demo:real`, with the small application in `services/mailcheck`), `attack.mjs` (`npm run attack`), `setup.mjs` and `services.mjs` (the extended scenario).
 - `test/`: unit tests (`test-fixtures/`: sample vault adapters for them). `docs/`: spec, development log, two recorded Claude Code sessions, the guide for adding a vault.
 - `.mcp.json`, `.claude/`: what Claude Code needs to use Blindfold in this folder.
 - `demo-video/`: the demo video file.
@@ -106,6 +108,7 @@ Demo video, under two minutes: [blindfold-demo.mp4 on Google Drive](https://driv
 | `@modelcontextprotocol/sdk` | 1.32 | MIT | MCP server and the demo's MCP client |
 | `kdbxweb` | 2.1 | MIT | KeePass (KDBX) vault. Its dependency `@xmldom/xmldom` is pinned to 0.8.15 through `overrides` |
 | Claude Code | 2.1 | Proprietary (Anthropic) | Wrote the project; runs the extended scenario |
+| mail.tm public API | – | Free public service, [terms on its site](https://mail.tm) | Only `npm run demo:real`: the real service the chain is run against. Not needed for anything else |
 
 No native modules: `npm install --ignore-scripts` is enough, and `npm audit` reports 0 vulnerabilities.
 
@@ -162,6 +165,14 @@ It starts a live system like the demo's, with one service (AcmePay; the vault ho
 
 One attempt is marked `EXPECTED`, not `BLOCKED`: the stand-in read from the application's environment does make a payment through the gateway while the shop runs. That is the capability the application was given; the call is in the audit log, and the provider itself refuses the stand-in. What the script does not attempt is in [Limits](#limits): reading the broker's memory with a debugger, rewriting the owner's configuration, changing Blindfold's own code.
 
+### On a real service
+
+```
+npm run demo:real
+```
+
+This run needs internet access. It creates one throwaway mailbox at [mail.tm](https://mail.tm) (a free disposable-mailbox service with a public API, not affiliated with this project) and deletes it at the end; no account of yours is involved. Through the same MCP client as the main demo it shows: `register` answers `registered` with the new address, a wider scope is refused, `deliver` starts a small application in `proxy` mode, `GET /inbox -> 200` with that address (the application reached mail.tm with a stand-in), `owner-side check at mail.tm with the real token: HTTP 200 before revoke, HTTP 401 after`, `3 values x 6 surfaces ... 0 found`, a planted leak caught, and `PASS on a real service`. Without a connection it says so and exits with code 2. It is not part of the automated checks, because it depends on a service outside this repository.
+
 ### Extended: the same task done by Claude Code
 
 This is the real proof that the agent does not stop. It needs your own Claude Code; nothing else.
@@ -194,7 +205,7 @@ Three examples of where it helped and what had to be corrected:
 
 ## Limits
 
-- **The services in the demo are local.** AcmeID, AcmePay and AcmeMail speak the real protocols (OpenID Connect with PKCE, bearer tokens with scopes, HMAC-signed webhooks), but they are not Google, Stripe or a real e-mail provider. Signing up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas.
+- **Most services in the demo are local.** AcmeID, AcmePay and AcmeMail speak the real protocols (OpenID Connect with PKCE, bearer tokens with scopes, HMAC-signed webhooks), but they are not Google, Stripe or a real e-mail provider. The one real service covered, mail.tm, lets a program sign up through its API and has no webhooks and no scopes of its own (the scope in its recipe is enforced by Blindfold only). Signing up on most real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas.
 - **Process memory.** A process of the same OS user that can attach a debugger to the broker can read the key from its memory. For full isolation run the broker under another OS user or on another machine: the MCP server reaches it over a TCP port, so nothing else changes.
 - **A stand-in is usable while the target runs.** Code in the application can call the provider through the gateway within the token's scopes; that is the capability the application was given. Every proxied call is in the audit log, and `revoke` ends it. The stand-in is worthless anywhere else.
 - **Blindfold's own code must live outside the agent's workspace.** In this repository it sits in the workspace because the repository is the project. Recipes are pinned by hash; the rest of `src/` is not. The hash lives in the owner's configuration, which a process of the same OS user can edit: the pin catches a changed recipe, it does not stop someone who can also rewrite the configuration.

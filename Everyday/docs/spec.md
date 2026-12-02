@@ -54,7 +54,7 @@ Two ways to run it:
 - **Local demonstration** (`demo/`): AcmeID (identity provider, OpenID Connect authorization code flow with PKCE), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, HMAC-signed webhooks, revocation), AcmeMail (e-mail provider: its own key header, webhooks signed with HMAC-SHA512), a shop application. They speak the real protocols; they are local so that reviewers need no accounts.
 - **The model** only decides which tools to call. Everything that touches a value is plain code.
 
-Deliberately left out: real providers and browser-driven sign-up, a generic "run any command with a secret" tool, password managers driven through their command-line clients (their unlocked session is usable by any process of the same user), KYC and payment cards, remote servers and CI as delivery targets.
+Deliberately left out: real providers that need a browser to sign up, a generic "run any command with a secret" tool, password managers driven through their command-line clients (their unlocked session is usable by any process of the same user), KYC and payment cards, remote servers and CI as delivery targets.
 
 ## Decisions
 
@@ -83,7 +83,7 @@ Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 5. `npm run report` after a session → one page of what was done in the owner's name, from the audit log, without values; with no log it says so and exits with 0.
 6. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." → the session ends with a paid order, a delivered receipt and no question to the human.
 
-What cannot be checked this way: real providers. Sign-up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas. The mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
+Real providers: `npm run demo:real` (needs internet) runs register, provision, deliver, use through the gateway, revoke and the leak scan against mail.tm, a real service with API sign-up → `PASS on a real service`. Sign-up on most real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas, and for those the mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
 
 ## What is and is not protected
 

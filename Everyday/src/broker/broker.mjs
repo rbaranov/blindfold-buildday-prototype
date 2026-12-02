@@ -75,7 +75,7 @@ export class Broker {
       throw new BlindfoldError('not_registered', `There is no ${service} account in the vault yet.`,
         `Call register with service "${service}" first.`);
     }
-    return { ...this.config.services[service], accountKey: account.value };
+    return { ...this.config.services[service], accountKey: account.value, accountId: account.providerId };
   }
 
   async #secrets() {
@@ -268,7 +268,7 @@ export class Broker {
     });
     return this.#done('register', { service }, {
       ref, status: 'registered', via: result.via, account: result.account,
-      terms: `version ${result.termsAccepted} accepted under the owner's policy`,
+      ...(result.termsAccepted ? { terms: `version ${result.termsAccepted} accepted under the owner's policy` } : {}),
     });
   }
 

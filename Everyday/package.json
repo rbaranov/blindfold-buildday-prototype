@@ -10,6 +10,7 @@
   },
   "scripts": {
     "demo": "node demo/run.mjs",
+    "demo:real": "node demo/real.mjs",
     "setup": "node demo/setup.mjs",
     "services": "node demo/services.mjs",
     "broker": "node src/daemon-main.mjs",
