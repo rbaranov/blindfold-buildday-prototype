@@ -13,6 +13,7 @@ A running record, one row per working step, written as the step finishes. It fee
 | 15:59–16:01 | Wrote `setup`, `services`, `.mcp.json`, project settings, the `blindfold` skill and 13 unit tests (vault, leak scan, broker against an in-memory vault and a fake recipe) | Code generation; project skill and permission rules | `npm test`: 13 of 13 pass; error messages of `setup` and `services` checked by hand without a terminal and without a home | this PR |
 | 16:02 | Ran itself headless against the finished server with the task in one sentence | Headless mode (`claude -p`, JSON stream), MCP, skill | First run stopped: the tools were refused (untrusted workspace). Second run with explicit allowed tools: 16 turns, 28 s, paid order, no question to the human | this PR |
 | 16:04 | Added `npm run scan` and scanned the raw transcript of its own session for the four vault values | Verification of its own output | 0 found in 104,698 bytes; transcript rendered to `docs/claude-code-session.md` | this PR |
+| 16:05 | Added a GitHub Actions matrix: Windows, macOS, Linux x Node 20, 24, running install without scripts, tests and the demo | CI configuration | All six jobs green on the first push | this PR |
 
 ## Results Claude Code got wrong and how it was caught
 
