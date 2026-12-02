@@ -22,7 +22,7 @@ npm run demo
 ```
 
 - `npm run attack`: a hostile process of the same user tries 17 ways to get a secret; 0 exposed.
-- `npm run demo:real`: the same chain against a real service on the internet (mail.tm); needs a connection.
+- `npm run demo:real`: the same chain against a real service on the internet (ntfy.sh); needs a connection.
 - The demo video, the design and how Claude Code built the project: [Everyday/README.md](Everyday/README.md).
 
 ## Repository layout

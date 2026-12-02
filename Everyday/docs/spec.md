@@ -83,7 +83,7 @@ Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 5. `npm run report` after a session → one page of what was done in the owner's name, from the audit log, without values; with no log it says so and exits with 0.
 6. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." → the session ends with a paid order, a delivered receipt and no question to the human.
 
-Real providers: `npm run demo:real` (needs internet) runs register, provision, deliver, use through the gateway, revoke and the leak scan against mail.tm, a real service with API sign-up → `PASS on a real service`. Sign-up on most real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas, and for those the mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
+Real providers: `npm run demo:real` (needs internet) runs register, provision, deliver, use through the gateway, revoke and the leak scan against ntfy.sh, a real service with API sign-up → `PASS on a real service` (`npm run demo:real:mailtm` does the same against mail.tm). Sign-up on most real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas, and for those the mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
 
 ## What is and is not protected
 
