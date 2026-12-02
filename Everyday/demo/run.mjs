@@ -25,6 +25,8 @@ const check = (ok, what) => { if (!ok) throw new DemoFailure(what); };
 const compact = (value) => JSON.stringify(value).replace(/"([a-z_]+)":/g, '$1:');
 
 const vaultType = process.env.BLINDFOLD_VAULT || 'file';
+// BLINDFOLD_VAULT_MODULE=<path to an adapter module> runs the whole scenario on a plug-in vault.
+const vaultModule = process.env.BLINDFOLD_VAULT_MODULE ? path.resolve(process.env.BLINDFOLD_VAULT_MODULE) : null;
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-demo-'));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-workspace-'));
 const cleanup = [];
@@ -59,12 +61,14 @@ try {
   say(`Blindfold demo. Node ${process.version}. No accounts, no Docker, no network beyond 127.0.0.1.`);
   say('Problem: coding agents build software on their own, then stop and wait for a human');
   say('to sign up for a service, create a token, create a webhook, put secrets on the server.');
-  say(`Vault: ${vaultType === 'kdbx' ? 'KeePass (KDBX) file' : "Blindfold's own encrypted file"}.`);
+  say(vaultModule
+    ? `Vault: plug-in adapter ${path.basename(vaultModule)}, loaded from the configuration and pinned by SHA-256.`
+    : `Vault: ${vaultType === 'kdbx' ? 'KeePass (KDBX) file' : "Blindfold's own encrypted file"}.`);
 
   // ---------------------------------------------------------------- 1
   step(1, 'One-time owner setup and local services');
   const masterPassword = randomPassword();
-  const config = await createHome({ home, masterPassword, vaultType });
+  const config = await createHome({ home, masterPassword, vaultType, vaultModule });
   const services = await startServices(home);
   cleanup.push(services.stop);
   await connectIdentity(home, masterPassword);

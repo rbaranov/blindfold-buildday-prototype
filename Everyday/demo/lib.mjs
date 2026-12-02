@@ -28,7 +28,7 @@ export function freePort() {
 }
 
 /** Create the Blindfold home: configuration and an empty vault. No key is written anywhere. */
-export async function createHome({ home, masterPassword, vaultType = 'file' }) {
+export async function createHome({ home, masterPassword, vaultType = 'file', vaultModule = null }) {
   const p = paths(home);
   fs.mkdirSync(p.home, { recursive: true, mode: 0o700 });
   // The demo providers are "somebody else's servers": their databases and logs
@@ -46,7 +46,10 @@ export async function createHome({ home, masterPassword, vaultType = 'file' }) {
     version: 1,
     owner: { email: 'owner@example.test', name: 'Demo Owner' },
     // Which vault adapter holds the secrets: "file" (Blindfold's own encrypted file) or "kdbx" (KeePass).
-    vault: vaultType === 'kdbx' ? { type: 'kdbx', file: 'vault.kdbx' } : { type: 'file', file: 'vault.json' },
+    // Or a third-party adapter as a plug-in: "module" with its path, pinned by SHA-256.
+    vault: vaultModule
+      ? { type: 'module', module: path.resolve(vaultModule), sha256: fileHash(path.resolve(vaultModule)), file: 'vault.plugin' }
+      : vaultType === 'kdbx' ? { type: 'kdbx', file: 'vault.kdbx' } : { type: 'file', file: 'vault.json' },
     // Service recipes, pinned by content hash: a changed file is refused.
     recipes: { acmepay: recipe('acmepay'), acmemail: recipe('acmemail') },
     // The services the agent may register with, and accept terms for, on the owner's behalf.

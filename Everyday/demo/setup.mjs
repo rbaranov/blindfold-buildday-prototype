@@ -5,7 +5,9 @@
 //
 //   npm run setup                    Blindfold's own encrypted file as the vault
 //   npm run setup -- --vault kdbx    a KeePass (KDBX) file as the vault
+//   npm run setup -- --vault-module path/to/adapter.mjs    your own vault adapter (see docs/adding-a-vault.md)
 import fs from 'node:fs';
+import path from 'node:path';
 import { BlindfoldError } from '../src/errors.mjs';
 import { homeDir, paths } from '../src/home.mjs';
 import { readMasterPassword } from '../src/password.mjs';
@@ -20,6 +22,12 @@ const args = process.argv.slice(2);
 async function main() {
   const vaultFlag = args.indexOf('--vault');
   const vaultType = vaultFlag >= 0 ? args[vaultFlag + 1] : 'file';
+  const moduleFlag = args.indexOf('--vault-module');
+  const vaultModule = moduleFlag >= 0 ? args[moduleFlag + 1] : null;
+  if (moduleFlag >= 0 && (!vaultModule || !fs.existsSync(vaultModule))) {
+    throw new BlindfoldError('vault_module_missing', `No adapter module at "${vaultModule ?? ''}".`,
+      'Pass the path of the adapter: npm run setup -- --vault-module path/to/adapter.mjs. Check it first with npm run check-vault.');
+  }
   if (!vaultTypes.includes(vaultType)) {
     throw new BlindfoldError('unknown_vault_type', `Unknown vault type "${vaultType}".`, `Use one of: ${vaultTypes.join(', ')}.`);
   }
@@ -35,7 +43,7 @@ async function main() {
     password = randomPassword();
     generated = true;
   }
-  const config = await createHome({ home, masterPassword: password, vaultType });
+  const config = await createHome({ home, masterPassword: password, vaultType, vaultModule });
   const services = await startServices(home);
   try {
     await connectIdentity(home, password);
@@ -47,7 +55,8 @@ async function main() {
   if (generated) {
     console.log(`Master password (shown once, write it down; it is stored nowhere): ${password}`);
   }
-  console.log(`  vault:     ${config.vault.type === 'kdbx' ? 'KeePass file' : 'Blindfold encrypted file'} ${config.vault.file}; the key is never written to disk`);
+  const vaultLabel = { kdbx: 'KeePass file', file: 'Blindfold encrypted file', module: `plug-in adapter ${path.basename(config.vault.module || '')}, pinned by SHA-256,` }[config.vault.type];
+  console.log(`  vault:     ${vaultLabel} ${config.vault.file}; the key is never written to disk`);
   console.log(`  identity:  ${config.owner.email} at AcmeID, session stored in the vault`);
   console.log(`  policy:    the agent may register with: ${config.policy.register.join(', ')}`);
   console.log(`  targets:   ${Object.keys(config.targets).join(', ')} (started by Blindfold, given local stand-ins instead of real secrets)`);
