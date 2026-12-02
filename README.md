@@ -7,7 +7,23 @@ Team repository for Claude Code Build Day Astana, 2 December 2026. Each project 
 |---|---|---|
 | Everyday | [Blindfold](Everyday/) | [Everyday/README.md](Everyday/README.md) |
 
-**Blindfold** is a secrets manager for AI coding agents: an MCP server through which an agent signs up for a service, creates tokens and webhooks and connects them to the application, without stopping to wait for a human and without ever seeing a secret value. The main demonstration runs against local services that speak the real protocols and needs no network; `npm run demo:real` runs the chain against one real service on the internet (mail.tm). To check it: `cd Everyday`, `npm install`, `npm run demo`.
+## Blindfold: a secure password and secrets manager for AI agents
+
+**The problem.** My Claude Code agents write, test and release software on their own. Then they stop and wait for me: "sign up for this service", "create an API key", "create the webhook", "put the token on the server". I do each step by hand while the agents wait.
+
+**With Blindfold** the agent does these steps itself, through MCP: it signs up for the service, creates the token and the webhook and connects them to the application. It never sees a secret value, and neither does the application, which holds local stand-ins behind a gateway. I am needed once: to create the vault and to list the services the agent may register with.
+
+Check it in a minute, with no accounts and no network:
+
+```bash
+cd Everyday
+npm install
+npm run demo
+```
+
+- `npm run attack`: a hostile process of the same user tries 17 ways to get a secret; 0 exposed.
+- `npm run demo:real`: the same chain against a real service on the internet (mail.tm); needs a connection.
+- The demo video, the design and how Claude Code built the project: [Everyday/README.md](Everyday/README.md).
 
 ## Repository layout
 
