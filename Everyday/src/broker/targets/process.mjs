@@ -66,6 +66,8 @@ export async function start(name, def, secretEnv, logsDir, runDir = null) {
   } finally {
     fs.closeSync(fd);
   }
+  // The pid, so the owner can inspect the process the way the OS shows it.
+  if (runDir && child.pid) fs.writeFileSync(path.join(runDir, `${name}.pid`), String(child.pid), { mode: 0o600 });
   let exited = false;
   let spawnError = null;
   child.once('exit', () => { exited = true; if (children.get(name) === child) children.delete(name); });

@@ -33,3 +33,5 @@ jobs:
         run: npm run demo
         env:
           BLINDFOLD_VAULT: kdbx
+      - name: npm run attack (a hostile same-user process must get no secret value)
+        run: npm run attack

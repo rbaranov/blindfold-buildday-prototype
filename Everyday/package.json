@@ -14,7 +14,8 @@
     "services": "node demo/services.mjs",
     "broker": "node src/daemon-main.mjs",
     "scan": "node src/cli/scan.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "attack": "node demo/attack.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
