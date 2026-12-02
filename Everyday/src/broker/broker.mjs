@@ -17,7 +17,9 @@ function requireString(value, what) {
 }
 
 export class Broker {
-  constructor({ config, vault, audit, recipes, logsDir }) {
+  constructor({ config, vault, audit, recipes, logsDir, gateway = null, runDir = null }) {
+    this.gateway = gateway;
+    this.runDir = runDir;
     this.config = config;
     this.vault = vault;
     this.audit = audit;
@@ -43,6 +45,15 @@ export class Broker {
         `Declared targets: ${Object.keys(this.config.targets || {}).join(', ') || 'none'}.`);
     }
     return { name, def };
+  }
+
+  /** "proxy" (default): the application gets stand-ins. "direct": it gets the real values. */
+  #mode(t) {
+    const mode = t.def.mode || 'proxy';
+    if (mode === 'proxy' && !this.gateway) {
+      throw new BlindfoldError('no_gateway', `Target "${t.name}" is in proxy mode, but this broker has no gateway.`);
+    }
+    return mode;
   }
 
   async #entry(ref) {
@@ -165,13 +176,17 @@ export class Broker {
       if (!t.def.webhookPath) {
         throw new BlindfoldError('bad_target', `Target "${t.name}" does not declare a webhook path.`);
       }
-      params.url = `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`;
+      // In proxy mode the provider talks to the gateway, which verifies and re-signs.
+      params.url = this.#mode(t) === 'proxy'
+        ? this.gateway.inUrl(t.name, recipe.service)
+        : `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`;
+      params.target = t.name;
     }
     const ctx = await this.#ctx(recipe.service);
     const made = await recipe.provision(kindName, params, ctx);
     await this.vault.set(ref, {
       ref, service: recipe.service, kind: kindName, value: made.value, providerId: made.providerId,
-      scopes: made.scopes, url: made.url, createdAt: new Date().toISOString(), revokedAt: null,
+      scopes: made.scopes, url: made.url, target: params.target, createdAt: new Date().toISOString(), revokedAt: null,
     });
     return this.#done('provision', { service, kind: kindName, scopes: params.scopes, target, name: entryName }, {
       ref, kind: kindName, ...(made.scopes ? { scopes: made.scopes } : {}), ...(made.url ? { delivers_events_to: made.url } : {}),
@@ -196,7 +211,10 @@ export class Broker {
       throw new BlindfoldError('bad_input', '"env" must map variable names to vault references.',
         `Target "${t.name}" accepts: ${(t.def.acceptsEnv || []).join(', ')}.`);
     }
+    const mode = this.#mode(t);
+    if (mode === 'proxy') this.gateway.revokeTarget(t.name);
     const secretEnv = {};
+    const services = new Set();
     for (const [variable, ref] of Object.entries(env)) {
       if (!(t.def.acceptsEnv || []).includes(variable)) {
         throw new BlindfoldError('variable_not_accepted', `Target "${t.name}" does not accept the variable "${variable}".`,
@@ -210,11 +228,31 @@ export class Broker {
       if (entry.revokedAt) {
         throw new BlindfoldError('revoked', `${ref} was revoked and cannot be delivered.`, 'Provision a new one.');
       }
-      secretEnv[variable] = entry.value;
+      const role = this.recipes[entry.service]?.kinds[entry.kind]?.role;
+      services.add(entry.service);
+      if (mode !== 'proxy') {
+        secretEnv[variable] = entry.value;
+      } else if (role === 'credential') {
+        secretEnv[variable] = this.gateway.grantToken(ref, entry.service, t.name);
+      } else if (role === 'signature') {
+        if (entry.target !== t.name) {
+          throw new BlindfoldError('wrong_target', `${ref} was created for target "${entry.target}", not "${t.name}".`,
+            `Provision a webhook with target "${t.name}".`);
+        }
+        secretEnv[variable] = this.gateway.grantWebhook(ref, entry.service, t.name, `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`);
+      } else {
+        throw new BlindfoldError('not_deliverable', `${ref} cannot be delivered through the gateway.`);
+      }
     }
-    const started = await processTarget.start(t.name, t.def, secretEnv, this.logsDir);
+    // The application reaches each provider at a URL Blindfold chooses.
+    for (const service of services) {
+      const variable = t.def.serviceUrlEnv?.[service];
+      if (variable) secretEnv[variable] = mode === 'proxy' ? this.gateway.outUrl(service) : this.config.services[service].baseUrl;
+    }
+    const started = await processTarget.start(t.name, t.def, secretEnv, this.logsDir, mode === 'proxy' ? this.runDir : null);
     return this.#done('deliver', { target: t.name, env }, {
-      target: t.name, ...started, url: `http://127.0.0.1:${t.def.port}`, delivered: Object.keys(env),
+      target: t.name, ...started, url: `http://127.0.0.1:${t.def.port}`, delivered: Object.keys(env), mode,
+      ...(mode === 'proxy' ? { note: 'The application holds local stand-ins only; the real values stay inside Blindfold.' } : {}),
     });
   }
 

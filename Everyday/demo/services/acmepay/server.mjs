@@ -6,7 +6,7 @@
 // Connect identity provider ("Continue with AcmeID"), with PKCE and a verified
 // RS256 ID token.
 //
-//   PORT=4010 ACMEID_URL=http://127.0.0.1:4000 ACMEPAY_DATA=./acmepay.json node examples/acmepay/server.mjs
+//   PORT=4010 ACMEID_URL=http://127.0.0.1:4000 ACMEPAY_DATA=./acmepay.json node demo/services/acmepay/server.mjs
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { bearer, httpError, readJson, send, serve } from '../http-util.mjs';

@@ -1,88 +1,45 @@
 #!/usr/bin/env node
 // Blindfold MCP server (stdio). Stdout carries the protocol only.
-// Every tool returns names, references and statuses. No tool returns a value.
+// It holds no key and opens no vault: every tool call is forwarded to the
+// broker daemon the owner started. Every tool returns names, references and
+// statuses. No tool returns a value.
+import fs from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { openBroker } from '../broker/index.mjs';
 import { BlindfoldError } from '../errors.mjs';
+import { loadConfig, paths } from '../home.mjs';
+import { tools } from '../tools.mjs';
 
-const str = (description) => ({ type: 'string', description });
-
-export const tools = [
-  {
-    name: 'describe_service',
-    description: 'What a service offers through Blindfold: registration, secret kinds, allowed scopes, and the delivery targets the owner declared. Call this first.',
-    inputSchema: { type: 'object', properties: { service: str('Service name, for example "acmepay".') }, required: ['service'] },
-    run: (b, a) => b.describeService(a),
-  },
-  {
-    name: 'register',
-    description: 'Create an account with a service on the owner\'s behalf, through the identity provider. Works only for services the owner listed. The account key goes to the vault; you get a reference. Use this instead of asking the human to sign up.',
-    inputSchema: { type: 'object', properties: { service: str('Service name.') }, required: ['service'] },
-    run: (b, a) => b.register(a),
-  },
-  {
-    name: 'provision',
-    description: 'Create a secret at the service (an API token or a webhook) and store it in the vault. Returns a vault:// reference, never the value. Use this instead of asking the human to create a token or a webhook.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        service: str('Service name.'),
-        kind: str('Secret kind from describe_service, for example "api_token" or "webhook".'),
-        scopes: { type: 'array', items: { type: 'string' }, description: 'For tokens: the scopes to grant. Must be within the allowed scopes.' },
-        target: str('For webhooks: the delivery target that will receive the events.'),
-        name: str('Optional name of the vault entry, if the default is taken.'),
-      },
-      required: ['service', 'kind'],
-    },
-    run: (b, a) => b.provision(a),
-  },
-  {
-    name: 'list_secrets',
-    description: 'List what is in the vault: references, kinds, scopes and status. Values are never included.',
-    inputSchema: { type: 'object', properties: {} },
-    run: (b) => b.listSecrets(),
-  },
-  {
-    name: 'deliver',
-    description: 'Start a declared delivery target (for example the application server) with secrets in its environment. Pass variable names mapped to vault:// references. Use this instead of asking the human to put a token into the environment.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        target: str('Delivery target name from describe_service.'),
-        env: { type: 'object', additionalProperties: { type: 'string' }, description: 'Map of environment variable name to vault:// reference.' },
-      },
-      required: ['target', 'env'],
-    },
-    run: (b, a) => b.deliver(a),
-  },
-  {
-    name: 'target_status',
-    description: 'Health of a delivery target and the tail of its log, with secret values removed.',
-    inputSchema: { type: 'object', properties: { target: str('Delivery target name.') }, required: ['target'] },
-    run: (b, a) => b.targetStatus(a),
-  },
-  {
-    name: 'revoke',
-    description: 'Revoke a token or webhook at the service and mark the vault entry as revoked.',
-    inputSchema: { type: 'object', properties: { ref: str('The vault:// reference to revoke.') }, required: ['ref'] },
-    run: (b, a) => b.revoke(a),
-  },
-];
-
-let broker = null;
-
-async function callTool(name, args) {
-  const tool = tools.find((t) => t.name === name);
-  if (!tool) throw new BlindfoldError('unknown_tool', `Blindfold has no tool "${name}".`);
-  // The broker is opened on every first use so that a missing setup is
-  // reported as a tool error with a hint, not as a server that fails to start.
-  broker ??= openBroker();
-  return tool.run(broker, args ?? {});
+function notRunning() {
+  return new BlindfoldError('broker_not_running', 'The Blindfold broker is not running, so the vault is locked.',
+    'The owner starts it with `npm run services` in the Blindfold project folder and types the master password.');
 }
 
-const server = new Server({ name: 'blindfold', version: '0.1.0' }, { capabilities: { tools: {} } });
+async function callBroker(name, args) {
+  loadConfig(); // reports a missing setup with its own hint
+  let info;
+  try {
+    info = JSON.parse(fs.readFileSync(paths().broker, 'utf8'));
+  } catch {
+    throw notRunning();
+  }
+  let res;
+  try {
+    res = await fetch(`http://127.0.0.1:${info.port}/tool/${name}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-blindfold-token': info.token },
+      body: JSON.stringify(args ?? {}),
+    });
+  } catch {
+    throw notRunning();
+  }
+  const body = await res.json();
+  if (!body.ok) throw new BlindfoldError(body.error.error, body.error.message, body.error.hint);
+  return body.result;
+}
+
+const server = new Server({ name: 'blindfold', version: '0.2.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
@@ -90,7 +47,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   try {
-    const result = await callTool(request.params.name, request.params.arguments);
+    if (!tools.some((t) => t.name === request.params.name)) {
+      throw new BlindfoldError('unknown_tool', `Blindfold has no tool "${request.params.name}".`);
+    }
+    const result = await callBroker(request.params.name, request.params.arguments);
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
   } catch (err) {
     const body = err instanceof BlindfoldError

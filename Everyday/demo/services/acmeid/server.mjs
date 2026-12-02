@@ -9,7 +9,7 @@
 //  - consent is given once, per client, when the identity is created (a real
 //    provider shows a consent screen).
 //
-//   PORT=4000 ACMEID_DATA=./acmeid.json ACMEID_CLIENTS='[{"client_id":"acmepay","redirect_uri":"http://127.0.0.1:4010/signup/callback"}]' node examples/acmeid/server.mjs
+//   PORT=4000 ACMEID_DATA=./acmeid.json ACMEID_CLIENTS='[{"client_id":"acmepay","redirect_uri":"http://127.0.0.1:4010/signup/callback"}]' node demo/services/acmeid/server.mjs
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { bearer, httpError, readBody, readJson, send, serve } from '../http-util.mjs';
