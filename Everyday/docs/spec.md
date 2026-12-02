@@ -12,15 +12,15 @@ Track: Everyday. Written before the first line of product code, updated when the
 
 ## Main scenario
 
-Task given to the agent: "Connect AcmePay payments to the shop and prove a test payment goes through."
+Task given to the agent: "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered."
 
 0. `preflight [acmepay, acmemail]` → one list at the start: what Blindfold will do by itself and what only the owner can do.
 1. `describe_service acmepay` → what the service offers: account registration, API tokens with scopes, webhooks. The same steps are then repeated for AcmeMail, the second service.
 2. `register acmepay` → Blindfold signs up through the identity provider (OpenID Connect) under the owner's policy; the account key goes straight to the vault → `vault://acmepay/account`.
 3. `provision acmepay api_token [payments:write]` → Blindfold calls the provider API with the account key → `vault://acmepay/api-token`.
 4. `provision acmepay webhook` for the shop → signing secret goes to the vault → `vault://acmepay/webhook-secret`.
-5. `deliver shop {ACMEPAY_TOKEN: ref, ACMEPAY_WEBHOOK_SECRET: ref}` → Blindfold starts the shop with local stand-ins and the gateway URL, and returns a status. The real values stay in the broker.
-6. The agent calls the shop: checkout → the shop pays through AcmePay → AcmePay sends a signed webhook → the order becomes `paid`.
+5. `deliver shop {ACMEPAY_TOKEN: ref, ACMEPAY_WEBHOOK_SECRET: ref, ACMEMAIL_KEY: ref, ACMEMAIL_WEBHOOK_SECRET: ref}` → Blindfold starts the shop with local stand-ins and the gateway URL, and returns a status. The real values stay in the broker.
+6. The agent calls the shop: checkout → the shop pays through AcmePay → AcmePay sends a signed webhook → the order becomes `paid`; the receipt goes out through AcmeMail, whose signed webhook makes it `delivered`.
 7. `revoke vault://acmepay/api-token` → the next payment is refused with 401.
 8. Leak scan: every secret value is searched for in everything a model could read. Expected: none. A planted leak must be caught.
 
@@ -51,7 +51,7 @@ Two ways to run it:
   - *vault*: `get`, `set`, `list`, `delete`. Today: Blindfold's own encrypted file (AES-256-GCM, scrypt) and KeePass KDBX 4; an in-memory vault is used by the tests. A third-party adapter is a module named in the configuration and pinned by SHA-256; `npm run check-vault` runs the adapter contract against any module (`docs/adding-a-vault.md`).
   - *delivery target*: who may use values. Today: a declared process, in `proxy` mode (stand-ins, default) or `direct` mode (real values).
 - **Owner configuration** lives in the Blindfold home (`~/.blindfold`, or `BLINDFOLD_HOME`), outside the agent's workspace: recipes, provider URLs, declared targets, the identity, the list of services the agent may register with.
-- **Local demonstration** (`demo/`): AcmeID (identity provider, OpenID Connect authorization code flow with PKCE), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, HMAC-signed webhooks, revocation), a shop application. They speak the real protocols; they are local so that reviewers need no accounts.
+- **Local demonstration** (`demo/`): AcmeID (identity provider, OpenID Connect authorization code flow with PKCE), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, HMAC-signed webhooks, revocation), AcmeMail (e-mail provider: its own key header, webhooks signed with HMAC-SHA512), a shop application. They speak the real protocols; they are local so that reviewers need no accounts.
 - **The model** only decides which tools to call. Everything that touches a value is plain code.
 
 Deliberately left out: real providers and browser-driven sign-up, a generic "run any command with a secret" tool, password managers driven through their command-line clients (their unlocked session is usable by any process of the same user), KYC and payment cards, remote servers and CI as delivery targets.
@@ -81,7 +81,7 @@ Preparation: Node 20 or newer; `npm install` in the `Everyday` folder.
 3. `npm test` → 43 tests pass. `npm run attack` → `PASS: 17 attempts, 0 exposed a secret value`. `npm run check-vault -- src/vault/kdbx-vault.mjs` → ten checks ok.
 4. Call a tool without a running broker → `broker_not_running` with a hint, not a stack trace; without setup → `not_set_up`.
 5. `npm run report` after a session → one page of what was done in the owner's name, from the audit log, without values; with no log it says so and exits with 0.
-6. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments to the shop and prove a test payment goes through" → the session ends with a paid order and without asking the human for a token.
+6. With Claude Code: `npm run setup`, `npm run services` in a second terminal, then ask "Connect AcmePay payments and AcmeMail receipts to the shop. Prove that a test order gets paid and that its receipt is delivered." → the session ends with a paid order, a delivered receipt and no question to the human.
 
 What cannot be checked this way: real providers. Sign-up on real services needs a browser and a consent screen and often a captcha; Blindfold does not bypass captchas. The mechanism is demonstrated on local services. A KDBX file written by Blindfold was opened in a KeePass client (OneKeePass on macOS) by the owner during the event.
 

@@ -39,7 +39,7 @@ async function callBroker(name, args) {
   return body.result;
 }
 
-const server = new Server({ name: 'blindfold', version: '0.2.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'blindfold', version: '0.3.0' }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),

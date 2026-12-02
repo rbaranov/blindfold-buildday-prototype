@@ -4,12 +4,14 @@ Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
 **Blindfold: a secure password and secrets manager for AI agents.** An MCP server that lets a coding agent sign up for a service, mint API tokens and webhooks, and connect them to the application by itself. The agent does not stop to wait for a human, and it never sees a secret value. Neither does the application it starts.
 
+The demonstration runs against three local services that speak the real protocols: an OpenID Connect identity provider, a payment provider and an e-mail provider. No real provider is connected yet.
+
 Check it in a minute (Node.js 20 or newer, no accounts, no network), from the `Everyday` folder:
 
 ```
 npm install
-npm run demo      the whole scenario through a real MCP client; the last block starts with PASS
-npm run attack    a hostile process of the same user tries 17 ways to get a secret; 0 exposed
+npm run demo      # the whole scenario through a real MCP client; the last block starts with PASS
+npm run attack    # a hostile process of the same user tries 17 ways to get a secret; 0 exposed
 ```
 
 ## What it does and who it is for
@@ -27,12 +29,12 @@ I do each of these by hand, outside the session, while the agents wait. The deve
 
 **With Blindfold.** The agent calls an MCP tool instead of waiting for me. Blindfold talks to the provider, keeps the secret in an encrypted vault and lets the application use it through a local gateway. The agent only ever gets references such as `vault://acmepay/api-token`. I am needed once: to create the vault under a master password, connect my identity and list the services the agent may register with.
 
-| | Today | With Blindfold |
+| | Today (replayed by the demo from a fixed script) | With Blindfold (measured by the demo) |
 |---|---|---|
-| Stops waiting for a human in the main scenario | 4 | 0 |
+| Times the agent stops to wait for a human in the main scenario | 4 | 0 |
 | Places where the model can read a secret value | 2, if the human takes the shortcut (transcript, `.env`) | 0 |
 
-Both columns are printed by `npm run demo`, which runs the two ways through the same leak scanner.
+Both columns are printed by `npm run demo`. The "today" column is a scripted replay of the four requests above, not a measurement; the token pasted in it is put through the same leak scanner as the Blindfold run.
 
 ## How it differs from existing tools
 
@@ -47,7 +49,7 @@ Tools that keep secrets away from coding agents already exist. I looked at them 
 
 What Blindfold adds is the step where the session actually stops: signing up and creating the token and the webhook at the provider, then connecting them to the application, as one unattended chain behind MCP tools, with the human-only steps collected up front. The agent never chooses the command that receives a secret. The gateway idea is the same as Phantom's proxy, extended to inbound webhooks. And the claims can be checked with two commands.
 
-Where Blindfold is weaker: it is one day old, it has two local demo providers and no real one, and two vault adapters; the tools above are mature and work with real services today.
+Where Blindfold is weaker: it is one day old, it works with local demo services only (two providers and an identity provider), not with a real one, and it has two vault adapters; the tools above are mature and work with real services today.
 
 ## What is implemented
 
@@ -126,7 +128,7 @@ No personal accounts, subscriptions, keys, Docker or network access are needed. 
 npm run demo
 ```
 
-The demo takes a few seconds and exits with code 0 when every check passed. It is a real MCP client that talks to the Blindfold server over stdio and prints every request and response exactly as a model would see it. What to look for:
+The demo takes a few seconds and exits with code 0 when every check passed. It is a real MCP client that talks to the Blindfold server over stdio and prints the requests and the responses a model would see (the long ones in compact form). What to look for:
 
 1. `broker started: the vault key lives in its memory only, no key file exists`.
 2. `shop without secrets: POST /checkout -> 503` → the shop cannot take payments yet.
@@ -155,7 +157,7 @@ npm run check-vault -- src/vault/kdbx-vault.mjs
 npm run attack
 ```
 
-It starts the same live system as the demo and then plays a hostile agent: a process with a shell under the same OS user, but without the master password. It reads every file in the Blindfold home, guesses the vault password, calls the broker's control API directly with the token it found on disk, tries made-up endpoints, uses the application's stand-ins at the gateway and at the provider, forges a webhook, asks the providers for the owner's account, asks Blindfold to hand over the account key, changes a pinned recipe, and reads the application's environment from the OS (`ps` on macOS, `/proc` on Linux; skipped on Windows). It prints one line per attempt with the status that came back and a verdict, and searches everything it obtained for every real value in the vault. The last line must be `PASS: 17 attempts, 0 exposed a secret value` (on Windows: `16 attempts (1 skipped)`, because the OS view of the environment is not read there).
+It starts a live system like the demo's, with one service (AcmePay; the vault holds 4 real values), and then plays a hostile agent: a process with a shell under the same OS user, but without the master password. It reads every file in the Blindfold home, guesses the vault password, calls the broker's control API directly with the token it found on disk, tries made-up endpoints, uses the application's stand-ins at the gateway and at the provider, forges a webhook, asks the providers for the owner's account, asks Blindfold to hand over the account key, changes a pinned recipe, and reads the application's environment from the OS (`ps` on macOS, `/proc` on Linux; skipped on Windows). It prints one line per attempt with the status that came back and a verdict, and searches everything it obtained for every real value in the vault. The last line must be `PASS: 17 attempts, 0 exposed a secret value` (on Windows: `16 attempts (1 skipped)`, because the OS view of the environment is not read there).
 
 One attempt is marked `EXPECTED`, not `BLOCKED`: the stand-in read from the application's environment does make a payment through the gateway while the shop runs. That is the capability the application was given; the call is in the audit log, and the provider itself refuses the stand-in. What the script does not attempt is in [Limits](#limits): reading the broker's memory with a debugger, rewriting the owner's configuration, changing Blindfold's own code.
 
