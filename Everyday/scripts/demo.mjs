@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// The main scenario, end to end, without a model.
+// This script is a real MCP client: it talks to the Blindfold MCP server over
+// stdio and prints every request and response exactly as a model would see it.
+// Exit code 0 means every check passed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { scan } from '../src/leakscan.mjs';
+import { paths } from '../src/home.mjs';
+import {
+  checkNode, createHome, projectDir, randomPassword, readTree, revealAll, seedAccount, sleep,
+  startNode, startServices, stopChild, waitHealthy,
+} from './lib.mjs';
+
+checkNode();
+
+const printed = [];
+const say = (line = '') => { printed.push(line); console.log(line); };
+const step = (n, title) => say(`\n[${n}/6] ${title}`);
+class DemoFailure extends Error {}
+const check = (ok, what) => { if (!ok) throw new DemoFailure(what); };
+const compact = (value) => JSON.stringify(value).replace(/"([a-z_]+)":/g, '$1:');
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-demo-'));
+const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-workspace-'));
+const cleanup = [];
+let exitCode = 0;
+
+async function post(url, body, headers = {}) {
+  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  let json = null;
+  try { json = await res.json(); } catch { /* empty body */ }
+  return { status: res.status, json };
+}
+
+async function orderStatus(shopUrl, orderId) {
+  for (let i = 0; i < 50; i += 1) {
+    const order = await (await fetch(`${shopUrl}/orders/${orderId}`)).json();
+    if (order.status !== 'pending') return order.status;
+    await sleep(100);
+  }
+  return 'pending';
+}
+
+try {
+  say(`Blindfold demo. Node ${process.version}. No accounts, no Docker, no network beyond 127.0.0.1.`);
+  say('Problem: coding agents build software on their own, then stop and wait for a human');
+  say('to sign up for a service, create a token, create a webhook, put secrets on the server.');
+
+  // ---------------------------------------------------------------- 1
+  step(1, 'One-time owner setup and local services');
+  const config = await createHome({ home, masterPassword: randomPassword() });
+  const services = await startServices(home);
+  cleanup.push(services.stop);
+  await seedAccount(home);
+  const shopUrl = `http://127.0.0.1:${config.ports.shop}`;
+  const acmepayUrl = config.services.acmepay.baseUrl;
+  say(`      vault created under a generated master password in ${home}`);
+  say(`      AcmePay (local payment provider) is up at ${acmepayUrl}`);
+
+  const bareShop = startNode(path.join(projectDir, 'examples', 'shop', 'server.mjs'),
+    { PORT: String(config.ports.shop), ACMEPAY_URL: acmepayUrl, ACMEPAY_TOKEN: '', ACMEPAY_WEBHOOK_SECRET: '' },
+    path.join(paths(home).logs, 'shop-before.log'));
+  cleanup.push(() => stopChild(bareShop));
+  check(await waitHealthy(`${shopUrl}/health`), 'the shop did not start');
+  const before = await post(`${shopUrl}/checkout`, { item: 'coffee beans' });
+  check(before.status === 503, `expected 503 from an unconfigured shop, got ${before.status}`);
+  say(`      shop without secrets: POST /checkout -> ${before.status} ${before.json.error}`);
+  await stopChild(bareShop);
+
+  // ---------------------------------------------------------------- 2
+  step(2, "Today's way (simulated): the agent stops and a human serves it");
+  const today = [
+    'agent: I need an AcmePay account. Please sign up and tell me when it is done.',
+    'agent: Please create an API key in the AcmePay dashboard and paste it here.',
+    'agent: Please create a webhook endpoint for the shop and paste its signing secret.',
+    'agent: Please add both values to the server environment.',
+  ];
+  for (const line of today) say(`      ${line}`);
+  const accountKey = (await revealAll(home)).find((s) => s.ref === 'vault://acmepay/account').value;
+  const pasted = await post(`${acmepayUrl}/v1/api-keys`, { scopes: ['payments:write'] }, { authorization: `Bearer ${accountKey}` });
+  check(pasted.status === 201, 'could not create the token for the simulated manual path');
+  const todayTranscript = [...today, `human: here is the key: ${pasted.json.token}`].join('\n');
+  fs.writeFileSync(path.join(workspace, '.env'), `ACMEPAY_TOKEN=${pasted.json.token}\n`);
+  const todayFindings = scan(
+    { 'chat transcript': todayTranscript, 'workspace files': readTree(workspace).text },
+    [{ ref: 'pasted token', value: pasted.json.token }],
+  );
+  const todayPlaces = new Set(todayFindings.map((f) => f.surface));
+  check(todayPlaces.size === 2, 'the leak scan must find the pasted token in the transcript and in .env');
+  say(`      stops waiting for a human: ${today.length}`);
+  say(`      leak scan: the token is readable by the model in ${todayPlaces.size} places (${[...todayPlaces].join(', ')})`);
+  await fetch(`${acmepayUrl}/v1/api-keys/${pasted.json.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${accountKey}` } });
+  fs.rmSync(workspace, { recursive: true, force: true });
+
+  // ---------------------------------------------------------------- 3
+  step(3, 'With Blindfold (a real MCP client over stdio; this is everything a model would see)');
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(projectDir, 'src', 'mcp', 'server.mjs')],
+    env: { ...process.env, BLINDFOLD_HOME: home },
+    stderr: 'inherit',
+  });
+  const client = new Client({ name: 'blindfold-demo', version: '0.1.0' });
+  await client.connect(transport);
+  cleanup.push(() => client.close());
+
+  const transcript = [];
+  let stops = 0;
+  const toolList = await client.listTools();
+  transcript.push(JSON.stringify(toolList));
+  say(`      tools: ${toolList.tools.map((t) => t.name).join(', ')}`);
+
+  async function call(name, args, { expectError = false } = {}) {
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content.map((c) => c.text).join('\n');
+    transcript.push(JSON.stringify({ name, args }), text);
+    let json;
+    try { json = JSON.parse(text); } catch { json = { text }; }
+    say(`      -> ${name} ${compact(args)}`);
+    say(`      <- ${compact(json)}`);
+    if (result.isError && !expectError) {
+      stops += 1;
+      throw new DemoFailure(`tool ${name} failed: ${json.message || text}`);
+    }
+    check(Boolean(result.isError) === expectError, `tool ${name}: expected ${expectError ? 'an error' : 'success'}`);
+    return json;
+  }
+
+  const described = await call('describe_service', { service: 'acmepay' });
+  check(described.kinds.api_token && described.kinds.webhook, 'describe_service must list both secret kinds');
+  await call('register', { service: 'acmepay' });
+  const token = await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payments:write'] });
+  const hook = await call('provision', { service: 'acmepay', kind: 'webhook', target: 'shop' });
+  check(token.ref === 'vault://acmepay/api-token' && hook.ref === 'vault://acmepay/webhook-secret', 'unexpected references');
+  const delivered = await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: token.ref, ACMEPAY_WEBHOOK_SECRET: hook.ref } });
+  check(delivered.health === 'ok', 'the shop is not healthy after delivery');
+
+  // ---------------------------------------------------------------- 4
+  step(4, 'End to end: the delivered values are real');
+  const order = await post(`${shopUrl}/checkout`, { item: 'coffee beans', amount: 1999 });
+  check(order.status === 201, `checkout failed with ${order.status}`);
+  const status = await orderStatus(shopUrl, order.json.order_id);
+  check(status === 'paid', `the order is "${status}", expected "paid"`);
+  say(`      checkout -> payment ${order.json.payment_id} created -> signed webhook accepted -> order "${status}"`);
+  const forged = await post(`${shopUrl}/webhooks/acmepay`,
+    { type: 'payment.succeeded', data: { reference: order.json.order_id } },
+    { 'acmepay-signature': `t=${Math.floor(Date.now() / 1000)},v1=${'00'.repeat(32)}` });
+  check(forged.status === 400, `a forged webhook must be rejected, got ${forged.status}`);
+  say(`      forged webhook signature -> ${forged.status} ${forged.json.error}`);
+
+  // ---------------------------------------------------------------- 5
+  step(5, 'Limits the agent cannot cross, and revocation');
+  const secrets = await revealAll(home); // owner side, before revocation clears the value
+  await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payouts:write'], name: 'wide-token' }, { expectError: true });
+  await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: 'vault://acmepay/account' } }, { expectError: true });
+  await call('revoke', { ref: token.ref });
+  const after = await post(`${shopUrl}/checkout`, { item: 'coffee beans', amount: 1999 });
+  check(after.status === 502 && after.json.provider_status === 401, 'a revoked token must be refused by the provider');
+  say(`      checkout with the revoked token -> provider answers ${after.json.provider_status}`);
+  const statusText = await call('target_status', { target: 'shop' });
+  check(statusText.status === 'running', 'target_status must report a running shop');
+
+  // ---------------------------------------------------------------- 6
+  step(6, 'Leak scan: every secret value against everything a model could read');
+  const p = paths(home);
+  const tree = readTree(projectDir);
+  const surfaces = {
+    'tool results and errors': transcript.join('\n'),
+    'audit log': fs.readFileSync(p.audit, 'utf8'),
+    'application log': fs.readFileSync(path.join(p.logs, 'shop.log'), 'utf8'),
+    'provider log': fs.readFileSync(path.join(p.logs, 'acmepay.log'), 'utf8'),
+    'demo output': printed.join('\n'),
+    'workspace files': tree.text,
+  };
+  check(secrets.length === 3, `expected 3 secret values in the vault, found ${secrets.length}`);
+  const findings = scan(surfaces, secrets);
+  say(`      ${secrets.length} values x ${Object.keys(surfaces).length} surfaces (${Object.keys(surfaces).join(', ')}; ${tree.files} workspace files),`);
+  say(`      raw, base64, hex and URL-encoded: ${findings.length} found`);
+  for (const f of findings) say(`      LEAK: ${f.ref} (${f.form}) in ${f.surface}`);
+  const planted = { ...surfaces, 'tool results and errors': `${surfaces['tool results and errors']}\n{"debug":"${Buffer.from(secrets[1].value).toString('base64')}"}` };
+  const control = scan(planted, secrets);
+  say(`      control: a planted base64 leak -> ${control.length > findings.length ? 'caught' : 'MISSED'}`);
+  check(control.length > findings.length, 'the leak scan missed a planted leak, so its "0 found" proves nothing');
+  check(findings.length === 0, 'a secret value is readable by the model');
+
+  say('');
+  say(`PASS. Stops waiting for a human: ${stops} (today: ${today.length}). Secret values a model can read: 0 (today: ${todayPlaces.size} places).`);
+  say('      One-time owner setup: a vault under a master password. See README.md for what is not protected.');
+} catch (err) {
+  exitCode = 1;
+  console.log('');
+  console.log(err instanceof DemoFailure ? `FAIL: ${err.message}` : `FAIL: ${err.message}\n${err.stack}`);
+} finally {
+  for (const fn of cleanup.reverse()) { try { await fn(); } catch { /* already gone */ } }
+  fs.rmSync(workspace, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  process.exit(exitCode);
+}
