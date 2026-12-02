@@ -1,0 +1,234 @@
+// The broker is the only place where a secret value exists in memory.
+// It takes a value from a service recipe, hands it to the vault and to a
+// delivery target, and returns a reference. No method returns a value.
+import { BlindfoldError } from '../errors.mjs';
+import { redact } from '../leakscan.mjs';
+import * as processTarget from './targets/process.mjs';
+
+const REF = /^vault:\/\/([a-z0-9-]+)\/([a-z0-9-]+)$/;
+
+export const refOf = (service, name) => `vault://${service}/${name}`;
+
+function requireString(value, what) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new BlindfoldError('bad_input', `"${what}" is required and must be a non-empty string.`);
+  }
+  return value.trim();
+}
+
+export class Broker {
+  constructor({ config, vault, audit, recipes, logsDir }) {
+    this.config = config;
+    this.vault = vault;
+    this.audit = audit;
+    this.recipes = recipes;
+    this.logsDir = logsDir;
+  }
+
+  #recipe(service) {
+    const name = requireString(service, 'service');
+    const recipe = this.recipes[name];
+    if (!recipe || !this.config.services?.[name]) {
+      throw new BlindfoldError('unknown_service', `Blindfold has no recipe for service "${name}".`,
+        `Known services: ${Object.keys(this.recipes).filter((s) => this.config.services?.[s]).join(', ') || 'none'}.`);
+    }
+    return recipe;
+  }
+
+  #target(target) {
+    const name = requireString(target, 'target');
+    const def = this.config.targets?.[name];
+    if (!def) {
+      throw new BlindfoldError('unknown_target', `The owner has not declared a delivery target "${name}".`,
+        `Declared targets: ${Object.keys(this.config.targets || {}).join(', ') || 'none'}.`);
+    }
+    return { name, def };
+  }
+
+  async #entry(ref) {
+    if (typeof ref !== 'string' || !REF.test(ref)) {
+      throw new BlindfoldError('bad_reference', `"${ref}" is not a vault reference.`, 'References look like vault://service/name.');
+    }
+    const entry = await this.vault.get(ref);
+    if (!entry) {
+      throw new BlindfoldError('unknown_reference', `Nothing is stored under ${ref}.`, 'Call list_secrets to see what exists.');
+    }
+    return entry;
+  }
+
+  async #ctx(service) {
+    const account = await this.vault.get(refOf(service, 'account'));
+    if (!account || account.revokedAt) {
+      throw new BlindfoldError('not_registered', `There is no ${service} account in the vault yet.`,
+        `Call register with service "${service}" first.`);
+    }
+    return { ...this.config.services[service], accountKey: account.value };
+  }
+
+  async #secrets() {
+    const out = [];
+    for (const ref of await this.vault.list()) {
+      const entry = await this.vault.get(ref);
+      if (entry?.value) out.push({ ref, value: entry.value });
+    }
+    return out;
+  }
+
+  #done(tool, args, result) {
+    this.audit?.record(tool, args, { ok: true, ...(result.ref ? { ref: result.ref } : {}) });
+    return result;
+  }
+
+  describeService({ service }) {
+    const recipe = this.#recipe(service);
+    return {
+      service: recipe.service,
+      title: recipe.title,
+      registration: recipe.registration,
+      agent_may_register: (this.config.policy?.register || []).includes(recipe.service),
+      kinds: Object.fromEntries(Object.entries(recipe.kinds).map(([kind, k]) => [kind, {
+        description: k.description,
+        ...(k.maxScopes ? { scopes_allowed: k.maxScopes } : {}),
+        ...(k.events ? { events: k.events } : {}),
+        ...(k.needs ? { needs: k.needs } : {}),
+      }])),
+      targets: Object.fromEntries(Object.entries(this.config.targets || {}).map(([name, t]) => [name, { accepts_env: t.acceptsEnv }])),
+    };
+  }
+
+  async register({ service }) {
+    const recipe = this.#recipe(service);
+    const ref = refOf(recipe.service, 'account');
+    const existing = await this.vault.get(ref);
+    if (existing && !existing.revokedAt) {
+      return this.#done('register', { service }, { ref, status: 'already_registered', via: existing.via });
+    }
+    if (!(this.config.policy?.register || []).includes(recipe.service)) {
+      throw new BlindfoldError('not_allowed', `The owner's policy does not allow the agent to register with "${recipe.service}".`,
+        'Ask the owner to add the service to policy.register in the Blindfold configuration.');
+    }
+    if (!recipe.register) {
+      throw new BlindfoldError('registration_unavailable', `The recipe for "${recipe.service}" cannot register an account by itself.`,
+        'The owner creates the account once with `npm run setup`.');
+    }
+    const result = await recipe.register({ ...this.config.services[recipe.service], owner: this.config.owner, vault: this.vault });
+    await this.vault.set(ref, {
+      ref, service: recipe.service, kind: 'account', value: result.value, providerId: result.providerId,
+      via: result.via, termsAccepted: result.termsAccepted, createdAt: new Date().toISOString(), revokedAt: null,
+    });
+    return this.#done('register', { service }, {
+      ref, status: 'registered', via: result.via, terms: 'accepted under the owner\'s policy', account: result.account,
+    });
+  }
+
+  async provision({ service, kind, scopes, target, name }) {
+    const recipe = this.#recipe(service);
+    const kindName = requireString(kind, 'kind');
+    const spec = recipe.kinds[kindName];
+    if (!spec) {
+      throw new BlindfoldError('unknown_kind', `Service "${recipe.service}" has no secret kind "${kindName}".`,
+        `Available kinds: ${Object.keys(recipe.kinds).join(', ')}.`);
+    }
+    const entryName = name === undefined ? spec.defaultName : requireString(name, 'name');
+    if (!/^[a-z0-9-]+$/.test(entryName) || entryName === 'account') {
+      throw new BlindfoldError('bad_input', '"name" may contain only lowercase letters, digits and hyphens, and cannot be "account".');
+    }
+    const ref = refOf(recipe.service, entryName);
+    const existing = await this.vault.get(ref);
+    if (existing && !existing.revokedAt) {
+      throw new BlindfoldError('already_exists', `${ref} already exists and is active.`,
+        'Use it as it is, revoke it first, or pass another "name".');
+    }
+    const params = {};
+    if (spec.maxScopes) {
+      const asked = scopes === undefined ? spec.maxScopes : scopes;
+      if (!Array.isArray(asked) || asked.length === 0 || asked.some((s) => typeof s !== 'string')) {
+        throw new BlindfoldError('bad_input', '"scopes" must be a non-empty list of strings.');
+      }
+      const tooWide = asked.filter((s) => !spec.maxScopes.includes(s));
+      if (tooWide.length) {
+        throw new BlindfoldError('scope_not_allowed', `Scopes not allowed by the recipe: ${tooWide.join(', ')}.`,
+          `Allowed scopes: ${spec.maxScopes.join(', ')}.`);
+      }
+      params.scopes = asked;
+    }
+    if (spec.needs === 'target') {
+      const t = this.#target(target);
+      if (!t.def.webhookPath) {
+        throw new BlindfoldError('bad_target', `Target "${t.name}" does not declare a webhook path.`);
+      }
+      params.url = `http://127.0.0.1:${t.def.port}${t.def.webhookPath}`;
+    }
+    const ctx = await this.#ctx(recipe.service);
+    const made = await recipe.provision(kindName, params, ctx);
+    await this.vault.set(ref, {
+      ref, service: recipe.service, kind: kindName, value: made.value, providerId: made.providerId,
+      scopes: made.scopes, url: made.url, createdAt: new Date().toISOString(), revokedAt: null,
+    });
+    return this.#done('provision', { service, kind: kindName, scopes: params.scopes, target, name: entryName }, {
+      ref, kind: kindName, ...(made.scopes ? { scopes: made.scopes } : {}), ...(made.url ? { delivers_events_to: made.url } : {}),
+    });
+  }
+
+  async listSecrets() {
+    const out = [];
+    for (const ref of await this.vault.list()) {
+      const e = await this.vault.get(ref);
+      out.push({
+        ref, service: e.service, kind: e.kind, status: e.revokedAt ? 'revoked' : 'active',
+        ...(e.scopes ? { scopes: e.scopes } : {}), created: e.createdAt,
+      });
+    }
+    return { secrets: out };
+  }
+
+  async deliver({ target, env }) {
+    const t = this.#target(target);
+    if (!env || typeof env !== 'object' || Array.isArray(env) || Object.keys(env).length === 0) {
+      throw new BlindfoldError('bad_input', '"env" must map variable names to vault references.',
+        `Target "${t.name}" accepts: ${(t.def.acceptsEnv || []).join(', ')}.`);
+    }
+    const secretEnv = {};
+    for (const [variable, ref] of Object.entries(env)) {
+      if (!(t.def.acceptsEnv || []).includes(variable)) {
+        throw new BlindfoldError('variable_not_accepted', `Target "${t.name}" does not accept the variable "${variable}".`,
+          `It accepts: ${(t.def.acceptsEnv || []).join(', ')}.`);
+      }
+      const entry = await this.#entry(ref);
+      if (entry.kind === 'account') {
+        throw new BlindfoldError('not_deliverable', `${ref} is an account key. Account keys never leave Blindfold.`,
+          'Provision a scoped api_token and deliver that instead.');
+      }
+      if (entry.revokedAt) {
+        throw new BlindfoldError('revoked', `${ref} was revoked and cannot be delivered.`, 'Provision a new one.');
+      }
+      secretEnv[variable] = entry.value;
+    }
+    const started = await processTarget.start(t.name, t.def, secretEnv, this.logsDir);
+    return this.#done('deliver', { target: t.name, env }, {
+      target: t.name, ...started, url: `http://127.0.0.1:${t.def.port}`, delivered: Object.keys(env),
+    });
+  }
+
+  async targetStatus({ target }) {
+    const t = this.#target(target);
+    const s = await processTarget.status(t.name, t.def, this.logsDir);
+    return { target: t.name, ...s, url: `http://127.0.0.1:${t.def.port}`, log: redact(s.log, await this.#secrets()) };
+  }
+
+  async revoke({ ref }) {
+    const entry = await this.#entry(ref);
+    if (entry.kind === 'account') {
+      throw new BlindfoldError('not_revocable', 'Account keys are revoked by the owner, not by the agent.');
+    }
+    if (entry.revokedAt) return this.#done('revoke', { ref }, { ref, status: 'already_revoked' });
+    const recipe = this.#recipe(entry.service);
+    await recipe.revoke(entry, await this.#ctx(entry.service));
+    await this.vault.set(ref, { ...entry, value: null, revokedAt: new Date().toISOString() });
+    return this.#done('revoke', { ref }, { ref, status: 'revoked' });
+  }
+
+  async stopTargets() {
+    for (const name of Object.keys(this.config.targets || {})) await processTarget.stop(name);
+  }
+}
