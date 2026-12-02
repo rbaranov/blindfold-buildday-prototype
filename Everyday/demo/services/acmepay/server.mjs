@@ -13,7 +13,9 @@ import { bearer, httpError, readJson, send, serve } from '../http-util.mjs';
 
 const PORT = Number(process.env.PORT || 4010);
 const DATA = process.env.ACMEPAY_DATA || null;
-const SCOPES = ['payments:read', 'payments:write'];
+const SCOPES = ['payments:read', 'payments:write', 'refunds:write'];
+// Scopes that need a verified business. Only a person can pass that verification.
+const VERIFIED_ONLY = ['refunds:write'];
 const ACMEID_URL = process.env.ACMEID_URL || null;
 const SELF = `http://127.0.0.1:${PORT}`;
 const CLIENT_ID = 'acmepay';
@@ -45,7 +47,9 @@ export function createAccount(email, name, { verified = false } = {}) {
     save();
     return { account_id: existing.id, account_key: accountKey, email };
   }
-  const account = { id: newId('acct'), email, name: name || email, keyHash: hash(accountKey), createdAt: new Date().toISOString() };
+  // `account.verified` is about the business, not the e-mail: it starts false and
+  // only the verification step (POST /v1/account/verify) sets it.
+  const account = { id: newId('acct'), email, name: name || email, keyHash: hash(accountKey), verified: false, createdAt: new Date().toISOString() };
   state.accounts[account.id] = account;
   save();
   return { account_id: account.id, account_key: accountKey, email };
@@ -172,11 +176,24 @@ const routes = {
     if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => !SCOPES.includes(s))) {
       throw httpError(400, 'invalid_request', `"scopes" must be a non-empty list from: ${SCOPES.join(', ')}.`);
     }
+    const gated = scopes.filter((s) => VERIFIED_ONLY.includes(s));
+    if (gated.length && account.verified !== true) {
+      throw httpError(403, 'verification_required', `The scope ${gated.join(', ')} needs a verified business. Complete verification in the dashboard.`);
+    }
     const token = newSecret('acmepay_tok');
     const key = { id: newId('key'), account: account.id, scopes, hash: hash(token), revoked: false };
     state.keys[key.id] = key;
     save();
     send(res, 201, { id: key.id, token, scopes });
+  },
+
+  // Stands in for the business verification a person completes in the provider's
+  // dashboard (identity documents). No agent tool of Blindfold calls it.
+  'POST /v1/account/verify': (req, res) => {
+    const account = requireAccount(req);
+    account.verified = true;
+    save();
+    send(res, 200, { account_id: account.id, verified: true });
   },
 
   'POST /v1/webhook-endpoints': async (req, res) => {
