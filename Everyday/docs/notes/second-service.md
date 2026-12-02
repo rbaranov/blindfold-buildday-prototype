@@ -80,8 +80,10 @@ A second service, shaped differently: AcmeMail, a transactional e-mail provider.
 
 ## Not verified
 
+- A shop with AcmePay alone, the main scenario of the README: a paid order with `receipt: "not_configured"` has no automated check. Only the unconfigured shop of step 1 (503) runs without the AcmeMail variables.
+- A Blindfold home created before this change: the branch of `startServices` that skips AcmeMail was written but never run.
+- "No key for an existing account without authentication" holds at AcmeMail because no such route exists; step 5 of the demo still probes only AcmePay and AcmeID.
 - Windows and Linux: the two demo runs and the tests were run on macOS only (Node 25.8). The code uses no shell syntax and starts processes through `process.execPath`, but the CI matrix has not run on this branch.
 - `npm run setup` and `npm run services` (the interactive path with a master password typed by a person) were not run after the change. `demo/services.mjs` was not edited: it starts AcmeMail through `startServices`, but its header comment and messages still name only AcmeID and AcmePay.
 - A real Claude Code session against the two services was not recorded; the demo script is the MCP client.
 - Revocation of an AcmeMail key or webhook goes through the same broker code as AcmePay and the provider routes exist, but no demo step or test calls it.
-- A shop started with AcmePay alone (no AcmeMail variables) was exercised only in step 1 (unconfigured shop, 503); a paid order with `receipt: "not_configured"` has no automated check.
