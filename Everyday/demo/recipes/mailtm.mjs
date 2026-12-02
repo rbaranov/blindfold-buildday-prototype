@@ -24,7 +24,7 @@ async function call(ctx, method, path, { token, body } = {}) {
       },
       body: body ? JSON.stringify(body) : undefined,
       redirect: 'manual',
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(40000),
     });
   } catch {
     throw new BlindfoldError('service_unreachable', `mail.tm does not answer at ${ctx.baseUrl}.`,

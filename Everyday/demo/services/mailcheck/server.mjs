@@ -13,7 +13,7 @@ const TOKEN = process.env.MAILTM_TOKEN || '';
 async function mailtm(path) {
   let res;
   try {
-    res = await fetch(MAILTM_URL + path, { headers: { accept: 'application/json', authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(20000) });
+    res = await fetch(MAILTM_URL + path, { headers: { accept: 'application/json', authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(40000) });
   } catch {
     throw httpError(502, 'service_unreachable', 'mail.tm does not answer.');
   }
