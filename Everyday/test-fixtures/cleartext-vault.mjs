@@ -2,8 +2,8 @@
 // values in a plain JSON file. The contract must catch it. Never copy this.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { BlindfoldError } from '../../src/errors.mjs';
-import { writeFileAtomic } from '../../src/home.mjs';
+import { BlindfoldError } from '../src/errors.mjs';
+import { writeFileAtomic } from '../src/home.mjs';
 
 const FORMAT = 'cleartext-fixture';
 const verifier = (masterPassword, salt) => crypto.scryptSync(masterPassword, salt, 32).toString('hex');

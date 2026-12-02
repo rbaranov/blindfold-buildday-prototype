@@ -1,6 +1,6 @@
 {
   "name": "blindfold",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Blindfold: secure passwords & secrets manager for AI agents. An MCP server that lets a coding agent register with services, mint tokens and deliver secrets without ever seeing a value.",
@@ -15,7 +15,9 @@
     "broker": "node src/daemon-main.mjs",
     "scan": "node src/cli/scan.mjs",
     "test": "node --test",
-    "attack": "node demo/attack.mjs"
+    "attack": "node demo/attack.mjs",
+    "owner-step": "node src/cli/owner-step.mjs",
+    "check-vault": "node src/cli/check-vault.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

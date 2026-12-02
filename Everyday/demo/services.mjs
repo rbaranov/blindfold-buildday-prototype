@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Start everything the extended scenario needs and keep it running until
-// Ctrl+C: the local providers (AcmeID, AcmePay) and the Blindfold broker.
+// Ctrl+C: the local providers (AcmeID, AcmePay, AcmeMail) and the Blindfold broker.
 // The broker asks for the master password and keeps the vault key in memory
 // only; stopping this command locks the vault again. The shop is not started
 // here: Blindfold starts it when the agent calls `deliver`.

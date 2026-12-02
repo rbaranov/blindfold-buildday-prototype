@@ -14,7 +14,7 @@ export const tools = [
   },
   {
     name: 'describe_service',
-    description: 'What a service offers through Blindfold: registration, secret kinds, allowed scopes, and the delivery targets the owner declared. Call this first.',
+    description: 'What a service offers through Blindfold: registration, secret kinds, allowed scopes, and the delivery targets the owner declared.',
     inputSchema: { type: 'object', properties: { service: str('Service name, for example "acmepay".') }, required: ['service'] },
     run: (b, a) => b.describeService(a),
   },

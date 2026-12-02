@@ -15,7 +15,7 @@ import { createVault, openVault } from '../src/vault/index.mjs';
 
 const PASSWORD = 'correct horse battery';
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = (name) => path.join(here, 'fixtures', name);
+const fixture = (name) => path.join(here, '..', 'test-fixtures', name);
 const cli = path.join(here, '..', 'src', 'cli', 'check-vault.mjs');
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blindfold-plugin-'));
 const makeFile = () => path.join(tempDir(), 'vault');
@@ -38,7 +38,7 @@ test('a pinned adapter module is loaded from the configuration and works as a va
   assert.deepEqual(await again.get(entry.ref), entry);
   assert.deepEqual(await again.list(), [entry.ref]);
   // The options from the configuration reach the adapter as the third argument.
-  const { seenOptions } = await import('./fixtures/good-vault.mjs');
+  const { seenOptions } = await import('../test-fixtures/good-vault.mjs');
   assert.deepEqual(spec.options, { url: 'http://127.0.0.1:1', space: 'team' });
   assert.deepEqual(seenOptions.slice(-2), [spec.options, spec.options]);
 });
@@ -79,15 +79,15 @@ test('a module that changes after the owner pinned it is refused', async () => {
 });
 
 test('the contract passes for a good adapter and skips the file checks for a remote one', async () => {
-  const good = await checkVaultAdapter(await import('./fixtures/good-vault.mjs'), { makeFile });
+  const good = await checkVaultAdapter(await import('../test-fixtures/good-vault.mjs'), { makeFile });
   assert.deepEqual(good.filter((r) => !r.ok || r.skipped), []);
-  const remote = await checkVaultAdapter(await import('./fixtures/remote-vault.mjs'), { makeFile });
+  const remote = await checkVaultAdapter(await import('../test-fixtures/remote-vault.mjs'), { makeFile });
   assert.deepEqual(remote.filter((r) => !r.ok), []);
   assert.equal(remote.filter((r) => r.skipped).length, 2);
 });
 
 test('the contract catches an adapter that stores values in clear text', async () => {
-  const results = await checkVaultAdapter(await import('./fixtures/cleartext-vault.mjs'), { makeFile });
+  const results = await checkVaultAdapter(await import('../test-fixtures/cleartext-vault.mjs'), { makeFile });
   const failed = results.filter((r) => !r.ok);
   assert.equal(failed.length, 1, JSON.stringify(failed));
   assert.match(failed[0].name, /clear text/);
@@ -97,7 +97,7 @@ test('the contract catches an adapter that stores values in clear text', async (
 });
 
 test('the contract reports a module without create and open instead of throwing', async () => {
-  const results = await checkVaultAdapter(await import('./fixtures/no-functions-vault.mjs'), { makeFile });
+  const results = await checkVaultAdapter(await import('../test-fixtures/no-functions-vault.mjs'), { makeFile });
   assert.equal(results.length, 1);
   assert.equal(results[0].ok, false);
 });

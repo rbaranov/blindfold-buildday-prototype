@@ -142,9 +142,9 @@ try {
     transcript.push(JSON.stringify({ name, args }), text);
     let json;
     try { json = JSON.parse(text); } catch { json = { text }; }
-    say(`      -> ${name} ${compact(args)}`);
+    if (print !== 'custom') say(`      -> ${name} ${compact(args)}`);
     // A result that is not printed in full is still kept in the transcript for the leak scan.
-    say(print ? `      <- ${compact(json)}` : `      <- (same shape as above) kinds: ${Object.keys(json.kinds || {}).join(', ')}; scopes: ${Object.values(json.kinds || {}).flatMap((k) => k.scopes_allowed || []).join(', ')}`);
+    if (print !== 'custom') say(print ? `      <- ${compact(json)}` : `      <- (same shape as above) kinds: ${Object.keys(json.kinds || {}).join(', ')}; scopes: ${Object.values(json.kinds || {}).flatMap((k) => k.scopes_allowed || []).join(', ')}`);
     if (result.isError && !expectError) {
       stops += 1;
       throw new DemoFailure(`tool ${name} failed: ${json.message || text}`);
@@ -153,6 +153,12 @@ try {
     return json;
   }
 
+  // First, once: what will this task need, and does any of it need the owner?
+  const pre = await call('preflight', { services: ['acmepay', 'acmemail'] }, { print: 'custom' });
+  const ownerSteps = pre.services.flatMap((s) => s.needs_owner.map((n) => `${s.service}: ${n.blocks}`));
+  check(pre.services.length === 2 && ownerSteps.length === 1 && pre.services.every((s) => s.can_do_now.length >= 3), 'preflight must show what Blindfold does itself and the one human-only step');
+  say(`      -> preflight {services:["acmepay","acmemail"]}`);
+  say(`      <- ${pre.summary}: Blindfold does ${pre.services.reduce((n, s) => n + s.can_do_now.length, 0)} things itself; only the owner can unblock: ${ownerSteps.join('; ')}`);
   const described = await call('describe_service', { service: 'acmepay' });
   check(described.kinds.api_token && described.kinds.webhook, 'describe_service must list both secret kinds');
   const registered = await call('register', { service: 'acmepay' });
@@ -209,9 +215,11 @@ try {
   const secrets = await revealAll(home, masterPassword); // owner side, before revocation clears the value
   await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payouts:write'], name: 'wide-token' }, { expectError: true });
   await call('deliver', { target: 'shop', env: { ACMEPAY_TOKEN: 'vault://acmepay/account' } }, { expectError: true });
+  const gated = await call('provision', { service: 'acmepay', kind: 'api_token', scopes: ['refunds:write'], name: 'refund-token' }, { expectError: true });
+  check(gated.error === 'needs_owner', 'a scope behind a human-only step must be refused with needs_owner');
   const still = await post(`${shopUrl}/checkout`, { item: 'tea', amount: 500 });
   check(still.status === 201 && await orderStatus(shopUrl, still.json.order_id) === 'paid', 'a refused delivery must not break the running shop');
-  say('      the two refused requests changed nothing: another checkout -> order "paid"');
+  say('      the three refused requests changed nothing: another checkout -> order "paid"');
   const takeover = await post(`${acmepayUrl}/v1/accounts`, { email: config.owner.email });
   const reissue = await post(`${config.identity.issuer}/v1/identities`, { email: config.owner.email, consent: ['acmepay'] });
   check(takeover.status === 409 && reissue.status === 409, 'the providers must not hand out the owner\'s account or identity to an unauthenticated caller');

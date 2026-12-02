@@ -148,7 +148,8 @@ export class Broker {
     const names = services === undefined ? configured : [...new Set(services.map((s) => s.trim()))];
     const record = await this.ownerSteps();
     const identity = this.config.identity?.ref ? await this.vault.get(this.config.identity.ref) : null;
-    const webhookTargets = Object.entries(this.config.targets || {}).filter(([, t]) => t.webhookPath).map(([name]) => name);
+    const webhookTargetsFor = (service) => Object.entries(this.config.targets || {})
+      .filter(([, t]) => t.webhookPaths?.[service] ?? t.webhookPath).map(([name]) => name);
     const out = [];
     for (const name of names) {
       if (!Object.hasOwn(this.recipes, name) || !Object.hasOwn(this.config.services || {}, name)) {
@@ -203,6 +204,7 @@ export class Broker {
       const reachable = needsOwner.length === 0;
       const pending = (recipe.humanSteps || []).filter((step) => !isStepDone(record, name, step.id));
       const gated = (scope) => pending.some((step) => (step.requiredForScopes || []).includes(scope));
+      const webhookTargets = webhookTargetsFor(name);
       for (const [kind, spec] of Object.entries(recipe.kinds)) {
         if (spec.needs === 'target' && webhookTargets.length === 0) {
           needsOwner.push({
