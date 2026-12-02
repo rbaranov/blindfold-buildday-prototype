@@ -1,0 +1,13 @@
+{
+  "enabledMcpjsonServers": ["blindfold"],
+  "permissions": {
+    "allow": [
+      "mcp__blindfold",
+      "Bash(curl:*)"
+    ],
+    "deny": [
+      "Read(~/.blindfold/**)",
+      "Bash(cat ~/.blindfold/*)"
+    ]
+  }
+}

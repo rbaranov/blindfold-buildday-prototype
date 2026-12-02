@@ -26,7 +26,7 @@ Task given to the agent: "Connect AcmePay payments to the shop and prove a test 
 Two ways to run it:
 
 - **Basic, no model:** `npm run demo`. A script drives the real MCP server over stdio as a client and prints every request and response a model would see. It first replays today's way (simulated human paste) through the same leak scanner for comparison.
-- **Extended, with Claude Code:** `npm run setup`, `npm run services`, then one sentence in Claude Code. A recorded real session is kept in `docs/claude-code-session.md`.
+- **Extended, with Claude Code:** `npm run setup`, `npm run services`, then one sentence in Claude Code. A recorded real session is kept in `docs/claude-code-session.md`; `npm run scan -- <transcript>` searches a saved transcript for every vault value.
 
 ## How it is built
 
