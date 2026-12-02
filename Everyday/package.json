@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Blindfold: secure passwords & secrets manager for AI agents. An MCP server that lets a coding agent register with services, mint tokens and deliver secrets without ever seeing a value.",
+  "description": "Blindfold: a secure password and secrets manager for AI agents. An MCP server that lets a coding agent register with services, mint tokens and deliver secrets without ever seeing a value.",
   "license": "MIT",
   "engines": {
     "node": ">=20"
