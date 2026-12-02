@@ -17,7 +17,7 @@ Track: **Everyday**. Claude Code Build Day Astana, 2 December 2026.
 
 I become a clipboard for my agents. And every value I paste stays in the chat transcript and in a `.env` file inside the agent's workspace, where the model reads it.
 
-**With Blindfold.** The agent calls an MCP tool instead of asking me. Blindfold talks to the provider, stores the secret in an encrypted vault and starts the application with the real values. The agent only ever gets references such as `vault://acmepay/api-token`. I am needed once: to create the vault under a master password.
+**With Blindfold.** The agent calls an MCP tool instead of asking me. Blindfold talks to the provider, stores the secret in an encrypted vault and starts the application with the real values. The agent only ever gets references such as `vault://acmepay/api-token`. I am needed once: to create the vault under a master password, connect my identity and list the services the agent may register with.
 
 | | Today | With Blindfold |
 |---|---|---|
@@ -29,13 +29,14 @@ Both columns are printed by `npm run demo`, which runs the two ways through the 
 ## What is implemented
 
 - **MCP server** with seven tools: `describe_service`, `register`, `provision`, `list_secrets`, `deliver`, `target_status`, `revoke`. No tool returns a secret value.
+- **Registration by the agent**: `register` signs up with a service the way a person clicks "Continue with ...": the OpenID Connect authorization code flow with PKCE against an identity provider, using the owner's identity from the vault. It works only for services on the owner's list; the accepted terms version is written to the audit log.
 - **Encrypted vault**: one file, AES-256-GCM, key derived from a master password with scrypt. Node's own crypto, the same on Windows, macOS and Linux.
 - **Scoped tokens**: a service recipe caps the scopes the agent may ask for; a wider request is refused.
-- **Delivery only to targets the owner declared**: the agent names a target, it cannot choose the command that receives a secret. Account keys are never delivered anywhere.
+- **Delivery only to targets the owner declared**: the agent names a target, it cannot choose the command that receives a secret. Account keys and the owner's identity are never delivered anywhere.
 - **Revocation** by reference.
 - **Audit log** of every request, without values.
 - **Leak scan** with a negative control: every stored value is searched for (raw, base64, hex, URL-encoded) in everything a model could read; a planted leak must be caught.
-- **Local services** that speak real protocols, so that no accounts are needed: AcmePay (payment provider with scoped API keys, revocation and HMAC-signed webhooks) and a shop application.
+- **Local services** that speak real protocols, so that no accounts are needed: AcmeID (identity provider: OpenID Connect discovery, `/authorize`, `/token`, RS256 ID tokens, JWKS), AcmePay (payment provider: sign-up through AcmeID, scoped API keys, revocation, HMAC-signed webhooks) and a shop application.
 - **Three extension points**: service recipes, vaults, delivery targets. A new one is a module and a line of configuration.
 
 Deliberately not there: real providers, other password managers (the vault interface is ready for them), a generic "run any command with a secret" tool.
@@ -76,7 +77,7 @@ The demo takes a few seconds and exits with code 0 when every check passed. It i
 
 1. `shop without secrets: POST /checkout -> 503` → the shop cannot take payments yet.
 2. `Today's way (simulated)` → 4 stops, and the pasted token is found in 2 places the model can read.
-3. `With Blindfold` → every tool result contains references like `vault://acmepay/api-token`, never a value.
+3. `With Blindfold` → `register` answers `registered` through AcmeID; every tool result contains references like `vault://acmepay/api-token`, never a value.
 4. `order "paid"` → the delivered token and webhook secret are real: the provider accepted the payment and the shop accepted the signed webhook. A forged signature is rejected with 400.
 5. `scope_not_allowed`, `not_deliverable` → the agent cannot mint a wider token or take the account key out.
 6. `checkout with the revoked token -> provider answers 401`.

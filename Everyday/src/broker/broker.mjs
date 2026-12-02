@@ -75,7 +75,9 @@ export class Broker {
   }
 
   #done(tool, args, result) {
-    this.audit?.record(tool, args, { ok: true, ...(result.ref ? { ref: result.ref } : {}) });
+    this.audit?.record(tool, args, {
+      ok: true, ...(result.ref ? { ref: result.ref } : {}), ...(result.status ? { status: result.status } : {}), ...(result.terms ? { terms: result.terms } : {}),
+    });
     return result;
   }
 
@@ -111,13 +113,19 @@ export class Broker {
       throw new BlindfoldError('registration_unavailable', `The recipe for "${recipe.service}" cannot register an account by itself.`,
         'The owner creates the account once with `npm run setup`.');
     }
-    const result = await recipe.register({ ...this.config.services[recipe.service], owner: this.config.owner, vault: this.vault });
+    const identity = this.config.identity?.ref ? await this.vault.get(this.config.identity.ref) : null;
+    if (!identity?.value) {
+      throw new BlindfoldError('no_identity', 'No owner identity is connected, so Blindfold cannot sign up on the owner\'s behalf.',
+        'The owner connects an identity once with `npm run setup`.');
+    }
+    const result = await recipe.register({ ...this.config.services[recipe.service], identity: identity.value });
     await this.vault.set(ref, {
       ref, service: recipe.service, kind: 'account', value: result.value, providerId: result.providerId,
       via: result.via, termsAccepted: result.termsAccepted, createdAt: new Date().toISOString(), revokedAt: null,
     });
     return this.#done('register', { service }, {
-      ref, status: 'registered', via: result.via, terms: 'accepted under the owner\'s policy', account: result.account,
+      ref, status: 'registered', via: result.via, account: result.account,
+      terms: `version ${result.termsAccepted} accepted under the owner's policy`,
     });
   }
 
@@ -195,8 +203,8 @@ export class Broker {
           `It accepts: ${(t.def.acceptsEnv || []).join(', ')}.`);
       }
       const entry = await this.#entry(ref);
-      if (entry.kind === 'account') {
-        throw new BlindfoldError('not_deliverable', `${ref} is an account key. Account keys never leave Blindfold.`,
+      if (entry.kind === 'account' || entry.kind === 'identity') {
+        throw new BlindfoldError('not_deliverable', `${ref} is an ${entry.kind === 'account' ? 'account key' : 'owner identity'}. It never leaves Blindfold.`,
           'Provision a scoped api_token and deliver that instead.');
       }
       if (entry.revokedAt) {
@@ -218,8 +226,8 @@ export class Broker {
 
   async revoke({ ref }) {
     const entry = await this.#entry(ref);
-    if (entry.kind === 'account') {
-      throw new BlindfoldError('not_revocable', 'Account keys are revoked by the owner, not by the agent.');
+    if (entry.kind === 'account' || entry.kind === 'identity') {
+      throw new BlindfoldError('not_revocable', 'Account keys and identities are revoked by the owner, not by the agent.');
     }
     if (entry.revokedAt) return this.#done('revoke', { ref }, { ref, status: 'already_revoked' });
     const recipe = this.#recipe(entry.service);
