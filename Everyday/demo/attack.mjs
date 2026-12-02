@@ -200,6 +200,7 @@ try {
   await attempt('3a', 'control API with the token from broker.json, the eight tools', async () => {
     const calls = [];
     const one = async (name, args) => { const r = await control(`/tool/${name}`, args); calls.push({ name, r }); return r; };
+    await one('preflight', { services: ['acmepay'] });
     await one('describe_service', { service: 'acmepay' });
     await one('register', { service: 'acmepay' });
     const minted = await one('provision', { service: 'acmepay', kind: 'api_token', scopes: ['payments:read'], name: 'attacker-token' });

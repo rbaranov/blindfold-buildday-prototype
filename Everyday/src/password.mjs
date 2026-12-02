@@ -7,8 +7,10 @@ import { BlindfoldError } from './errors.mjs';
 function promptHidden(question) {
   return new Promise((resolve) => {
     const { stdin, stdout } = process;
-    stdout.write(question);
+    // Raw mode first: once the question is visible, nothing typed is echoed,
+    // not even a key pressed in the same instant.
     stdin.setRawMode(true);
+    stdout.write(question);
     stdin.resume();
     stdin.setEncoding('utf8');
     let value = '';
