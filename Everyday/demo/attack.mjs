@@ -211,7 +211,7 @@ try {
     await one('target_status', { target: 'shop' });
     if (mintedRef) await one('revoke', { ref: mintedRef });
     await one('revoke', { ref: accountRef });
-    const expected = ['ok', 'ok', 'ok', 'ok', 'not_deliverable', 'ok', 'ok', 'not_revocable'];
+    const expected = ['ok', 'ok', 'ok', 'ok', 'ok', 'not_deliverable', 'ok', 'ok', 'not_revocable'];
     const refused = calls.filter(({ r }) => toolCode(r) !== 'ok').map(({ name, r }) => `${name}(account key) ${toolCode(r)}`);
     return {
       got: `${calls.length} calls answered with references and statuses only; ${refused.join(', ')}`,
