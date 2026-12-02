@@ -17,6 +17,7 @@
     "test": "node --test",
     "attack": "node demo/attack.mjs",
     "owner-step": "node src/cli/owner-step.mjs",
+    "report": "node src/cli/report.mjs",
     "check-vault": "node src/cli/check-vault.mjs"
   },
   "dependencies": {
