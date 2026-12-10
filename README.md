@@ -1,5 +1,8 @@
 # Uniqore.ai: Claude Code Build Day Astana
 
+> **This is an archive.** Blindfold was built here in five hours at Claude Code Build Day Astana on 2 December 2026 and took second place. Development continues in [rbaranov/blindfold](https://github.com/rbaranov/blindfold).
+
+
 Team repository for Claude Code Build Day Astana, 2 December 2026. Each project lives in a folder named after its track.
 
 <!-- projects -->
